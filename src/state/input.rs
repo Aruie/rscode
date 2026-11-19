@@ -511,6 +511,10 @@ impl State {
             "editor.reopen" => self.reopen_closed(),
             "editor.next" => self.cycle_tab(1),
             "editor.split" => self.move_to_other_group(None),
+            "terminal.toggle" => self.term_toggle(),
+            "terminal.new" => self.term_new(),
+            "terminal.kill" => self.panel_action("kill"),
+            "view.panel" => self.panel_toggle(),
             "editor.prev" => self.cycle_tab(-1),
             "view.sidebar" => {
                 self.sidebar = !self.sidebar;
@@ -740,6 +744,23 @@ impl State {
                 }
                 _ => false,
             };
+        }
+        if ctrl && !alt && (k == "`" || k == "~" || k == "₩") {
+            self.run_command(if shift { "terminal.new" } else { "terminal.toggle" });
+            return true;
+        }
+        if self.term_focused() {
+            // like VS Code's commandsToSkipShell: only these reach the workbench, the rest go to the shell
+            let workbench = is_key(text, Key::F1)
+                || (ctrl && !alt && matches!((shift, k), (false, "p") | (true, "p") | (false, "b") | (false, "j") | (false, "k") | (false, "1") | (false, "2") | (true, "e") | (true, "f") | (true, "x") | (true, "g") | (true, "d")))
+                || (ctrl && (is_key(text, Key::Tab) || is_key(text, Key::Backtab) || is_key(text, Key::PageUp) || is_key(text, Key::PageDown)));
+            if !workbench {
+                return false;
+            }
+        }
+        if ctrl && !alt && !shift && k == "j" {
+            self.run_command("view.panel");
+            return true;
         }
         if is_key(text, Key::F1) {
             self.run_command("palette");

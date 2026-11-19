@@ -3,11 +3,11 @@ import { EditorGroup, GroupData } from "editor_group.slint";
 import { T } from "theme.slint";
 import { Icons, Icon, AppLogo } from "icons.slint";
 import {
-    TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, CheckBox, ExtBlockView,
+    TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, CheckBox, ExtBlockView, TermRun, TermRow,
     ToolButton, ActivityItem, TreeRowView, EditorTab, StatusItem, MenuTitle, WinButton, BlueButton, KeyCap
 } from "widgets.slint";
 
-export { TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, GroupData }
+export { TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, GroupData, TermRun, TermRow }
 
 export component App inherits Window {
     // ---------- window ----------
@@ -101,6 +101,36 @@ export component App inherits Window {
     callback panel-link(int, string);
     callback panel-button(int, string);
     callback command(string);
+    // ---------- panel / terminal ----------
+    in property <bool> panel-visible;
+    in property <bool> panel-maximized;
+    in-out property <length> panel-height: 260px;
+    in property <[TermRow]> term-rows;
+    in property <int> term-cursor-row;
+    in property <int> term-cursor-col;
+    in property <bool> term-cursor-visible;
+    in property <string> term-title;
+    in-out property <length> term-font-size: 14px;
+    out property <bool> term-focused: term-input.has-focus;
+    callback term-key(string, bool, bool, bool) -> bool;
+    callback term-text(string);
+    callback term-resize(int, int);
+    callback term-scroll(int);
+    callback term-paste-request();
+    callback panel-action(string);
+    public function focus-terminal() {
+        term-input.focus();
+    }
+    public function term-paste() {
+        term-input.paste();
+    }
+    public pure function term-size-cols() -> int {
+        return term-area.cols;
+    }
+    public pure function term-size-rows() -> int {
+        return term-area.rows;
+    }
+
     // window edge resize: 0 N, 1 NE, 2 E, 3 SE, 4 S, 5 SW, 6 W, 7 NW
     callback start-resize(int);
 
@@ -1082,9 +1112,13 @@ export component App inherits Window {
                     }
                 }
 
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 0;
                 // ---------- editor groups ----------
                 groups := Rectangle {
-                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    visible: !root.panel-maximized || !root.panel-visible;
                     background: T.bg-editor;
                     property <length> w0: root.split ? max(120px, min(self.width - 120px, self.width * root.split-ratio)) : self.width;
                     g0 := EditorGroup {
@@ -1249,6 +1283,213 @@ export component App inherits Window {
                             background: parent.pressed || parent.has-hover ? T.accent : transparent;
                         }
                     }
+                }
+                // ---------- panel (terminal) ----------
+                panel := Rectangle {
+                    visible: root.panel-visible;
+                    height: root.panel-visible ? root.panel-height : 0px;
+                    background: T.bg-side;
+                    Rectangle {
+                        y: 0;
+                        height: 1px;
+                        background: T.border;
+                    }
+
+                    // resize sash on the top edge
+                    TouchArea {
+                        y: 0;
+                        height: 4px;
+                        mouse-cursor: ns-resize;
+                        moved => {
+                            if self.pressed {
+                                root.panel-height = clamp(root.panel-height - (self.mouse-y - self.pressed-y), 80px, root.height - 35px - 22px - 120px);
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        // header: panel titles and the terminal toolbar
+                        Rectangle {
+                            height: 35px;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 0;
+                                for t[i] in ["PROBLEMS", "OUTPUT", "DEBUG CONSOLE", "TERMINAL", "PORTS"]: Rectangle {
+                                    width: ptt.preferred-width + 20px;
+                                    ptt := Text {
+                                        text: t;
+                                        font-size: 11px;
+                                        color: i == 3 ? T.fg-bright : T.fg-muted;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: center;
+                                    }
+
+                                    if i == 3: Rectangle {
+                                        y: parent.height - 6px;
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: 1px;
+                                        background: T.accent;
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                }
+
+                                Text {
+                                    text: root.term-title;
+                                    color: T.fg;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+
+                                Rectangle {
+                                    width: 10px;
+                                }
+
+                                ToolButton {
+                                    y: (35px - 22px) / 2;
+                                    icon: Icons.plus;
+                                    clicked => {
+                                        root.panel-action("new");
+                                    }
+                                }
+
+                                ToolButton {
+                                    y: (35px - 22px) / 2;
+                                    icon: "M5 6 H19 M8 6 V4 H16 V6 M7 6 L8 20 H16 L17 6";
+                                    clicked => {
+                                        root.panel-action("kill");
+                                    }
+                                }
+
+                                ToolButton {
+                                    y: (35px - 22px) / 2;
+                                    icon: root.panel-maximized ? Icons.chevron-down : Icons.chevron-up;
+                                    clicked => {
+                                        root.panel-action("max");
+                                    }
+                                }
+
+                                ToolButton {
+                                    y: (35px - 22px) / 2;
+                                    icon: Icons.close;
+                                    clicked => {
+                                        root.panel-action("close");
+                                    }
+                                }
+                            }
+                        }
+
+                        // terminal surface
+                        term-area := Rectangle {
+                            vertical-stretch: 1;
+                            clip: true;
+                            background: T.bg-side;
+                            property <length> cell-w: cm.preferred-width / 20;
+                            property <length> cell-h: cm.preferred-height;
+                            property <int> cols: max(10, floor((self.width - 30px) / self.cell-w));
+                            property <int> rows: max(2, floor(self.height / self.cell-h));
+                            changed cols => {
+                                root.term-resize(self.cols, self.rows);
+                            }
+                            changed rows => {
+                                root.term-resize(self.cols, self.rows);
+                            }
+                            cm := Text {
+                                visible: false;
+                                text: "MMMMMMMMMMMMMMMMMMMM";
+                                font-family: T.mono-font;
+                                font-size: root.term-font-size;
+                            }
+
+                            TouchArea {
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down {
+                                        term-input.focus();
+                                        if e.button == PointerEventButton.right {
+                                            root.term-paste-request();
+                                        }
+                                    }
+                                }
+                                scroll-event(e) => {
+                                    root.term-scroll(e.delta-y > 0 ? 3 : -3);
+                                    return EventResult.accept;
+                                }
+                            }
+
+                            Rectangle {
+                                x: 20px;
+                                width: parent.width - 30px;
+                                for row[r] in root.term-rows: Rectangle {
+                                    y: r * term-area.cell-h;
+                                    height: term-area.cell-h;
+                                    for run in row.runs: Rectangle {
+                                        x: run.col * term-area.cell-w;
+                                        width: run.width * term-area.cell-w;
+                                        background: run.has-bg ? run.bg : transparent;
+                                        Text {
+                                            x: 0;
+                                            width: run.width * term-area.cell-w + 2 * term-area.cell-w;
+                                            text: run.text;
+                                            color: run.fg;
+                                            font-family: T.mono-font;
+                                            font-size: root.term-font-size;
+                                            font-weight: run.bold ? 700 : 400;
+                                            wrap: no-wrap;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                // cursor and IME composition
+                                if root.term-cursor-visible: Rectangle {
+                                    x: root.term-cursor-col * term-area.cell-w;
+                                    y: root.term-cursor-row * term-area.cell-h;
+                                    width: term-input.preedit-text != "" ? max(term-area.cell-w, pre.preferred-width) : term-area.cell-w;
+                                    height: term-area.cell-h;
+                                    background: term-input.has-focus ? (term-input.preedit-text != "" ? T.bg-side : #ffffffcc) : transparent;
+                                    border-width: term-input.has-focus ? 0px : 1px;
+                                    border-color: #ffffff99;
+                                    pre := Text {
+                                        x: 0;
+                                        text: term-input.preedit-text;
+                                        color: T.fg-bright;
+                                        font-family: T.mono-font;
+                                        font-size: root.term-font-size;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // receives keys and IME text for the shell (invisible)
+                            term-input := TextInput {
+                                x: 0;
+                                y: 0;
+                                width: 1px;
+                                height: 1px;
+                                single-line: false;
+                                color: transparent;
+                                selection-background-color: transparent;
+                                selection-foreground-color: transparent;
+                                text-cursor-width: 0px;
+                                key-pressed(e) => {
+                                    if root.term-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) {
+                                        return EventResult.accept;
+                                    }
+                                    return EventResult.reject;
+                                }
+                                edited => {
+                                    if self.text != "" {
+                                        root.term-text(self.text);
+                                        self.text = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
 

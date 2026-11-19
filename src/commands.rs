@@ -37,6 +37,10 @@ pub static COMMANDS: &[Cmd] = &[
     c!("view.zoomIn", "View: Zoom In", "Ctrl+="),
     c!("view.zoomOut", "View: Zoom Out", "Ctrl+-"),
     c!("view.zoomReset", "View: Reset Zoom", "Ctrl+NumPad0"),
+    c!("terminal.toggle", "View: Toggle Terminal", "Ctrl+`"),
+    c!("terminal.new", "Terminal: Create New Terminal", "Ctrl+Shift+`"),
+    c!("terminal.kill", "Terminal: Kill the Active Terminal Instance", ""),
+    c!("view.panel", "View: Toggle Panel Visibility", "Ctrl+J"),
     c!("quickOpen", "Go to File...", "Ctrl+P"),
     c!("palette", "Show All Commands", "Ctrl+Shift+P"),
     c!("gotoLine", "Go to Line/Column...", "Ctrl+G"),
@@ -138,6 +142,8 @@ pub fn menu(index: usize) -> &'static [Entry] {
         Item("view.remote", "Remote Explorer"),
         Sep,
         Item("view.sidebar", "Primary Side Bar"),
+        Item("view.panel", "Panel"),
+        Item("terminal.toggle", "Terminal"),
         Sep,
         Item("view.zoomIn", "Zoom In"),
         Item("view.zoomOut", "Zoom Out"),
@@ -151,7 +157,7 @@ pub fn menu(index: usize) -> &'static [Entry] {
         Item("gotoLine", "Go to Line/Column..."),
     ];
     static RUN: &[Entry] = &[Disabled("run.start", "Start Debugging"), Disabled("run.noDebug", "Run Without Debugging")];
-    static TERMINAL: &[Entry] = &[Disabled("terminal.new", "New Terminal")];
+    static TERMINAL: &[Entry] = &[Item("terminal.new", "New Terminal"), Sep, Item("terminal.kill", "Kill Terminal")];
     static HELP: &[Entry] = &[Item("palette", "Show All Commands"), Sep, Disabled("help.about", "About")];
     match index {
         0 => FILE,

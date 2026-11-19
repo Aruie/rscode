@@ -15,6 +15,7 @@ mod stats;
 mod syntax;
 mod state;
 mod text_ops;
+mod terminal;
 mod tree;
 
 use slint::ComponentHandle;
@@ -249,6 +250,29 @@ pub(crate) fn wire(app: &App) {
     // ---- extensions ----
     app.on_ext_toggle(|i| {
         with_state(|s| s.ext_toggle(i as usize));
+    });
+
+    // ---- terminal panel ----
+    app.on_term_key(|t, c, s, a| with_state(|st| st.term_key(&t, c, s, a)).unwrap_or(false));
+    app.on_term_text(|t| {
+        let t = t.to_string();
+        if with_state(|s| s.term_text(&t)).is_none() {
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                with_state(|s| s.term_text(&t));
+            });
+        }
+    });
+    app.on_term_resize(|c, r| {
+        with_state(|s| s.term_resize(c.max(0) as usize, r.max(0) as usize));
+    });
+    app.on_term_scroll(|n| {
+        with_state(|s| s.term_scroll(n));
+    });
+    app.on_term_paste_request(|| {
+        with_state(|s| s.term_paste_request());
+    });
+    app.on_panel_action(|a| {
+        with_state(|s| s.panel_action(&a));
     });
 
     // ---- CPU / memory meter ----

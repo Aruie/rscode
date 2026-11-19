@@ -25,6 +25,20 @@ export struct SearchRow {
     glyph-color: color,
 }
 
+export struct TermRun {
+    col: int,
+    width: int,
+    text: string,
+    fg: color,
+    bg: color,
+    has-bg: bool,
+    bold: bool,
+}
+
+export struct TermRow {
+    runs: [TermRun],
+}
+
 export struct HlSpan {
     text: string,
     color: color,

@@ -290,6 +290,7 @@ pub struct State {
     exts: Vec<crate::ext::Ext>,
     settings: crate::ext::Settings,
     preview_timer: slint::Timer,
+    terminal: term::TermState,
 }
 
 fn rows_model<T: Clone + 'static>(m: &Rc<VecModel<T>>) -> ModelRc<T> {
@@ -360,9 +361,11 @@ impl State {
             exts: Vec::new(),
             settings: Default::default(),
             preview_timer: slint::Timer::default(),
+            terminal: Default::default(),
         };
         s.reload_hosts();
         s.init_extensions();
+        s.init_terminal();
         s.start_stats();
         s.refresh_title();
         s.refresh_status();
@@ -1135,6 +1138,7 @@ mod ext;
 mod files;
 mod input;
 mod search;
+mod term;
 #[cfg(feature = "screenshot")]
 mod shot;
 
