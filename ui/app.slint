@@ -201,6 +201,7 @@ export component App inherits Window {
     // drag & drop overlay (files dragged over the editor)
     in property <bool> drop-active;
     in property <int> drop-zone; // 0 = this/left group, 1 = right/other group
+    in property <bool> drop-empty;
 
     // ---------- global keys ----------
     callback global-key(string, bool, bool, bool) -> bool;
@@ -545,7 +546,7 @@ export component App inherits Window {
                 }
 
                 // ---------- side bar ----------
-                if root.sidebar-visible: Rectangle {
+                if root.sidebar-visible && !(root.drop-active && root.drop-empty): Rectangle {
                     width: root.sidebar-width;
                     background: T.sidebar-bg;
                     side-ta := TouchArea { }
@@ -1588,7 +1589,7 @@ export component App inherits Window {
         }
 
         // ================= SASH (sidebar resize) =================
-        if root.sidebar-visible: sash := TouchArea {
+        if root.sidebar-visible && !(root.drop-active && root.drop-empty): sash := TouchArea {
             x: 48px + root.sidebar-width - 2px;
             y: 35px;
             width: 4px;
@@ -2115,12 +2116,39 @@ export component App inherits Window {
 
         // ================= DRAG & DROP OVERLAY =================
         if root.drop-active: Rectangle {
-            x: 48px + (root.sidebar-visible ? root.sidebar-width : 0px);
+            x: root.drop-empty ? 48px : 48px + (root.sidebar-visible ? root.sidebar-width : 0px);
             y: 35px;
             width: root.width - self.x;
             height: root.height - 35px - 22px;
-            background: #00000066;
-            HorizontalLayout {
+            background: #00000099;
+
+            // nothing open yet: one big target, no split
+            if root.drop-empty: Rectangle {
+                border-radius: 10px;
+                background: root.drop-zone == 0 ? #0078d466 : #0078d422;
+                border-width: 2px;
+                border-color: root.drop-zone == 0 ? #3794ff : #ffffff55;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Icon {
+                        d: "M14 3 H7.5 a1.5 1.5 0 0 0 -1.5 1.5 V16.5 a1.5 1.5 0 0 0 1.5 1.5 H17.5 a1.5 1.5 0 0 0 1.5 -1.5 V8 Z M14 3 V8 H19";
+                        size: 42px;
+                        stroke-w: 1px;
+                        color: #ffffff;
+                    }
+
+                    Text {
+                        text: "Open";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if !root.drop-empty: HorizontalLayout {
                 padding: 12px;
                 spacing: 12px;
                 Rectangle {

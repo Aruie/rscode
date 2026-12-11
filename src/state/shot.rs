@@ -22,6 +22,11 @@ impl State {
             self.ext_key(true, "v", false, false, false);
             return;
         }
+        if scene == "dropempty" {
+            self.open_local_folder_now(std::env::current_dir().unwrap());
+            self.drag_move(700.0, 400.0);
+            return;
+        }
         if scene == "remote" {
             self.activity("remote");
             self.run_command("remote.connect");

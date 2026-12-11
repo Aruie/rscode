@@ -87,6 +87,7 @@ impl State {
         self.drop_active = false;
         let app = self.ui();
         app.set_drop_active(false);
+        app.set_drop_empty(self.tabs.is_empty());
     }
 
     /// Track a file dragged over the window; show the drop zones while it is over the editor.
@@ -95,8 +96,10 @@ impl State {
         let scale = app.window().scale_factor();
         let size = app.window().size();
         let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
+        // With nothing open the overlay hides the sidebar and uses the whole window;
+        // otherwise the sidebar stays and the overlay covers the editor area.
         let x0 = 48.0
-            + if app.get_sidebar_visible() {
+            + if app.get_sidebar_visible() && !self.tabs.is_empty() {
                 app.get_sidebar_width()
             } else {
                 0.0
@@ -113,6 +116,7 @@ impl State {
         if !self.drop_active {
             self.drop_active = true;
             app.set_drop_active(true);
+            app.set_drop_empty(self.tabs.is_empty());
         }
         let editor_w = w - x0;
         let zone = if self.split {
