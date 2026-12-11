@@ -18,6 +18,9 @@ export struct GroupData {
     blocks: [ExtBlock],
     title-button: bool,
     active: bool,
+    // drop target inside this group: 0 none, 1 whole group, 2 right third (open to the side)
+    drop-kind: int,
+    drop-label: string,
 }
 
 // One editor group: tab bar, breadcrumbs, text editor or preview, find widget.
@@ -652,6 +655,68 @@ export component EditorGroup inherits Rectangle {
                             root.replace-all();
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // ================= DROP TARGET =================
+    if root.data.drop-kind > 0: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: #00000088;
+        if root.data.drop-kind == 1: Rectangle {
+            border-radius: 8px;
+            background: #0078d444;
+            border-width: 2px;
+            border-color: #3794ff;
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Icon {
+                    d: "M14 3 H7.5 a1.5 1.5 0 0 0 -1.5 1.5 V16.5 a1.5 1.5 0 0 0 1.5 1.5 H17.5 a1.5 1.5 0 0 0 1.5 -1.5 V8 Z M14 3 V8 H19";
+                    size: 42px;
+                    stroke-w: 1px;
+                    color: #ffffff;
+                }
+
+                Text {
+                    text: root.data.drop-label;
+                    color: #ffffff;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if root.data.drop-kind == 2: Rectangle {
+            x: parent.width * 2 / 3;
+            width: parent.width / 3;
+            border-radius: 8px;
+            background: #0078d444;
+            border-width: 2px;
+            border-color: #3794ff;
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Icon {
+                    d: "M3.5 4.5 H20.5 V19.5 H3.5 Z M12 4.5 V19.5";
+                    size: 42px;
+                    stroke-w: 1px;
+                    color: #ffffff;
+                }
+
+                Text {
+                    text: root.data.drop-label;
+                    color: #ffffff;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
         }

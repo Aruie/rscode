@@ -88,55 +88,92 @@ impl State {
         let app = self.ui();
         app.set_drop_active(false);
         app.set_drop_empty(self.tabs.is_empty());
+        self.set_group_drop(0, 0, "");
+        self.set_group_drop(1, 0, "");
     }
 
-    /// Track a file dragged over the window; show the drop zones while it is over the editor.
+    /// Set a group's drop highlight (0 none, 1 whole group, 2 right third) and refresh only on change.
+    fn set_group_drop(&mut self, g: usize, kind: i32, label: &str) {
+        let gr = &mut self.groups[g];
+        if gr.drop_kind == kind && gr.drop_label == label {
+            return;
+        }
+        gr.drop_kind = kind;
+        gr.drop_label = label.to_string();
+        self.push_group(g);
+    }
+
+    /// Track a file dragged over the window; each editor group draws its own drop target,
+    /// so the highlight is exactly the area the file will open in.
     pub fn drag_move(&mut self, x: f32, y: f32) {
         let app = self.ui();
         let scale = app.window().scale_factor();
         let size = app.window().size();
         let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
-        // With nothing open the overlay hides the sidebar and uses the whole window;
-        // otherwise the sidebar stays and the overlay covers the editor area.
+        let empty = self.tabs.is_empty();
+        // With nothing open the sidebar is hidden and the group fills the window;
+        // otherwise the sidebar stays and the groups start to its right.
         let x0 = 48.0
-            + if app.get_sidebar_visible() && !self.tabs.is_empty() {
+            + if app.get_sidebar_visible() && !empty {
                 app.get_sidebar_width()
             } else {
                 0.0
             };
-        let (y0, y1) = (35.0, h - 22.0);
-        if x < x0 || x >= w || y < y0 || y >= y1 {
+        let panel_h = if app.get_panel_visible() && !app.get_panel_maximized() {
+            app.get_panel_height()
+        } else {
+            0.0
+        };
+        let (y0, y1) = (35.0, h - 22.0 - panel_h);
+        if x < x0 || x >= w || y < y0 || y >= y1 || (app.get_panel_maximized() && app.get_panel_visible()) {
             if self.drop_active {
                 self.drop_active = false;
                 app.set_drop_active(false);
             }
             self.drop_zone = -1;
+            self.set_group_drop(0, 0, "");
+            self.set_group_drop(1, 0, "");
             return;
         }
         if !self.drop_active {
             self.drop_active = true;
             app.set_drop_active(true);
-            app.set_drop_empty(self.tabs.is_empty());
+            app.set_drop_empty(empty);
         }
-        let editor_w = w - x0;
-        let zone = if self.split {
-            if x < x0 + editor_w * app.get_split_ratio() {
-                0
+        let editor_w = (w - x0).max(1.0);
+        if empty {
+            self.drop_zone = 0;
+            self.set_group_drop(0, 1, "Open");
+            self.set_group_drop(1, 0, "");
+        } else if self.split {
+            let w0 = (editor_w * app.get_split_ratio()).max(120.0).min(editor_w - 120.0);
+            if x < x0 + w0 {
+                self.drop_zone = 0;
+                self.set_group_drop(0, 1, "Open in Left Editor Group");
+                self.set_group_drop(1, 0, "");
             } else {
-                1
+                self.drop_zone = 1;
+                self.set_group_drop(0, 0, "");
+                self.set_group_drop(1, 1, "Open in Right Editor Group");
             }
         } else if x > x0 + editor_w * 2.0 / 3.0 {
-            1
+            self.drop_zone = 1;
+            self.set_group_drop(0, 2, "Open to the Side");
         } else {
-            0
-        };
-        self.drop_zone = zone;
-        app.set_drop_zone(zone);
+            self.drop_zone = 0;
+            self.set_group_drop(0, 1, "Open in Editor Group");
+        }
+        if !self.split {
+            self.set_group_drop(1, 0, "");
+        }
+        app.set_drop_zone(self.drop_zone);
     }
 
     pub fn drag_leave(&mut self) {
         self.drop_active = false;
         self.ui().set_drop_active(false);
+        self.set_group_drop(0, 0, "");
+        self.set_group_drop(1, 0, "");
     }
 
     /// A file or folder dropped onto the window. Text files open as a tab in the group the
