@@ -718,3 +718,57 @@ fn expand_tabs(s: &str, tab: usize, mut col: usize) -> (String, usize) {
     }
     (out, col)
 }
+
+#[cfg(all(test, feature = "screenshot"))]
+mod tests {
+    use super::*;
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, PlatformError, WindowAdapter};
+    use slint::ComponentHandle;
+
+    struct TestPlatform(Rc<MinimalSoftwareWindow>);
+    impl Platform for TestPlatform {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn multi_caret_editing_and_undo() {
+        let win = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let _ = slint::platform::set_platform(Box::new(TestPlatform(win)));
+        let app = crate::App::new().unwrap();
+        STATE.with(|s| *s.borrow_mut() = Some(State::new(&app)));
+        let path = std::env::temp_dir().join(format!("rcode-multi-{}.txt", std::process::id()));
+        std::fs::write(&path, "hello world\nhello rust\n").unwrap();
+        with_state(|s| {
+            s.open_local(&path);
+            let i = s.active.unwrap();
+            s.tabs[i].doc.set_sels(vec![Sel::caret(0), Sel::caret(6)]);
+            s.editor_input("X");
+            assert_eq!(s.tabs[i].doc.text, "Xhello Xworld\nhello rust\n");
+            assert_eq!(s.tabs[i].doc.sels, vec![Sel::caret(1), Sel::caret(8)]);
+            // Ctrl+D selects the word at the primary caret, then the next occurrence
+            s.tabs[i].doc.set_sels(vec![Sel::caret(15)]);
+            s.editor_key_multi("d", true, false, false);
+            assert_eq!(s.tabs[i].doc.sel(), Sel::new(14, 19));
+            s.editor_key_multi("d", true, false, false);
+            assert_eq!(s.tabs[i].doc.sels.len(), 2);
+            let down = slint::SharedString::from(slint::platform::Key::DownArrow).to_string();
+            s.editor_key_multi(&down, true, false, true);
+            assert_eq!(s.tabs[i].doc.sels.len(), 3);
+            // Ctrl+Alt+Down adds a caret on the next line
+            s.tabs[i].doc.set_sels(vec![Sel::caret(0)]);
+            s.add_caret_vertical(false);
+            assert_eq!(s.tabs[i].doc.sels.len(), 2);
+            // backspace at the second caret removes the newline
+            s.delete_at_carets(false);
+            assert!(s.tabs[i].doc.text.starts_with("Xhello Xworldhello rust"));
+            s.undo();
+            assert_eq!(s.tabs[i].doc.text, "Xhello Xworld\nhello rust\n");
+            s.undo();
+            assert_eq!(s.tabs[i].doc.text, "hello world\nhello rust\n");
+        });
+        std::fs::remove_file(&path).ok();
+    }
+}
