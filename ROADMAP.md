@@ -11,14 +11,11 @@ Small Rust binary uploaded over SFTP to `~/.rcode-server/<version>/` on connect,
 3. Later: file watching (explorer auto refresh), remote CPU/memory, formatter runs, terminal.
 Build per remote arch (linux x86_64, aarch64) with zig.
 
-### Multi-cursor (Ctrl+Alt+Up/Down, Ctrl+D adds the next match to the selection)
-Slint's `TextInput` holds one cursor and one selection, so this needs our own editor widget (key input, carets, selections, clipboard, IME). The per-line colored rendering from syntax highlighting can be reused. Today Ctrl+D moves the selection to the next match instead of adding it.
-
 ### Formatter (Shift+Alt+F)
 Run an external formatter on demand (ruff/black for Python, rustfmt, prettier...). Never always-on. For remote files, run it on the remote host.
 
 ### Font rendering
-Text looks slightly rough on Windows with the software renderer (no ClearType). Need a zoomed screenshot and the display scale to decide; option: add the OpenGL (femtovg) renderer selectable by env var to compare.
+The editor now uses one rendering path with measured cell metrics (carets, selections and glyphs share it). Text still goes through the software renderer, which has no ClearType; if it still looks rough, compare the OpenGL (femtovg) renderer selectable by env var.
 
 ### Faster remote file open
 Until the agent exists: read files over an exec channel (`cat`) in one round trip instead of SFTP open/stat/read/close.
@@ -31,3 +28,4 @@ Until the agent exists: read files over an exec channel (`cat`) in one round tri
 - Search view (Ctrl+Shift+F), title bar CPU/memory meter
 - Extension host + Extensions view, Markdown Preview extension
 - Remote shell in the terminal (SSH PTY) and one-round-trip remote file reads (exec cat, SFTP fallback)
+- Multi-caret editor (custom renderer + hidden IME/clipboard input): Ctrl+D, Ctrl+Shift+L, Ctrl+Alt+Up/Down, Alt+click, Shift+arrows, multi-caret undo/redo
