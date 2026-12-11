@@ -1,4 +1,4 @@
-//! An open text document: text, undo/redo history and file metadata.
+//! An open text document: text, multiple selections, undo/redo history and file metadata.
 
 use crate::text_ops::{Edit, Sel};
 use std::hash::{Hash, Hasher};
@@ -36,18 +36,31 @@ impl Where {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub enum Kind {
     Insert,
     Delete,
     Other,
 }
 
+/// One replaced range in the original text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub start: usize,
+    pub removed: String,
+    pub inserted: String,
+}
+
+impl Part {
+    pub fn new(start: usize, removed: String, inserted: String) -> Self {
+        Part { start, removed, inserted }
+    }
+}
+
 struct Change {
-    start: usize,
-    removed: String,
-    inserted: String,
-    before: Sel,
-    after: Sel,
+    parts: Vec<Part>,
+    /// Selections before and after the edit; the primary selection is last.
+    before: Vec<Sel>,
+    after: Vec<Sel>,
     kind: Kind,
     at: Instant,
 }
@@ -72,14 +85,52 @@ pub struct Doc {
     /// Bumped on every text change; `spans_rev` is the revision the spans were computed for.
     pub rev: u64,
     pub spans_rev: u64,
-    /// Last known selection, used as the "before" state of the next edit.
-    pub sel: Sel,
+    /// All cursors/selections, primary last.
+    pub sels: Vec<Sel>,
 }
 
 pub fn hash_text(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
+}
+
+fn floor_char(text: &str, mut p: usize) -> usize {
+    p = p.min(text.len());
+    while !text.is_char_boundary(p) {
+        p -= 1;
+    }
+    p
+}
+
+/// Sort, clamp and merge overlapping selections; duplicates collapse to one.
+pub fn normalize_sels(text: &str, sels: Vec<Sel>) -> Vec<Sel> {
+    let mut sels: Vec<Sel> = sels
+        .into_iter()
+        .map(|s| Sel::new(floor_char(text, s.anchor), floor_char(text, s.cursor)))
+        .collect();
+    sels.sort_by_key(|s| (s.start(), s.end()));
+    let mut out: Vec<Sel> = Vec::new();
+    for s in sels {
+        if let Some(last) = out.last_mut() {
+            if s.start() <= last.end() {
+                if s.is_empty() && !last.is_empty() {
+                    continue; // a caret inside a selection disappears
+                }
+                let (a, b) = (last.start(), last.end().max(s.end()));
+                *last = if s.cursor >= s.anchor { Sel::new(a, b) } else { Sel::new(b, a) };
+                continue;
+            }
+            if s.is_empty() && last.is_empty() && s.start() == last.start() {
+                continue;
+            }
+        }
+        out.push(s);
+    }
+    if out.is_empty() {
+        out.push(Sel::caret(0));
+    }
+    out
 }
 
 impl Doc {
@@ -103,7 +154,7 @@ impl Doc {
             saved_hash,
             undo: Vec::new(),
             redo: Vec::new(),
-            sel: Sel::default(),
+            sels: vec![Sel::default()],
             rev: 0,
             spans_rev: u64::MAX,
         };
@@ -118,6 +169,18 @@ impl Doc {
         d.read_only = true;
         d.message = message.to_string();
         d
+    }
+
+    pub fn sel(&self) -> Sel {
+        self.sels.last().copied().unwrap_or_default()
+    }
+
+    pub fn set_sel(&mut self, s: Sel) {
+        self.sels = vec![s];
+    }
+
+    pub fn set_sels(&mut self, sels: Vec<Sel>) {
+        self.sels = normalize_sels(&self.text, sels);
     }
 
     /// Pick the grammar from the file name, falling back to the language mode's name.
@@ -162,51 +225,56 @@ impl Doc {
         if self.use_tabs { "\t".into() } else { " ".repeat(self.tab_size) }
     }
 
-    /// Record a change made by the text widget itself (typing, paste, cut...).
-    /// The widget's new text is diffed against ours.
-    pub fn sync_from_widget(&mut self, new_text: &str, after: Sel) {
-        if new_text == self.text {
-            self.sel = after;
-            return;
-        }
-        let old = self.text.as_bytes();
-        let new = new_text.as_bytes();
-        let mut pre = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-        while !self.text.is_char_boundary(pre) || !new_text.is_char_boundary(pre) {
-            pre -= 1;
-        }
-        let max_suf = old.len().min(new.len()) - pre;
-        let mut suf = old.iter().rev().zip(new.iter().rev()).take(max_suf).take_while(|(a, b)| a == b).count();
-        while !self.text.is_char_boundary(old.len() - suf) || !new_text.is_char_boundary(new.len() - suf) {
-            suf -= 1;
-        }
-        let removed = self.text[pre..old.len() - suf].to_string();
-        let inserted = new_text[pre..new.len() - suf].to_string();
-        let kind = if removed.is_empty() {
-            Kind::Insert
-        } else if inserted.is_empty() {
-            Kind::Delete
-        } else {
-            Kind::Other
-        };
-        let before = self.sel;
-        self.text = new_text.to_string();
-        self.rev += 1;
-        self.push(Change { start: pre, removed, inserted, before, after, kind, at: Instant::now() }, true);
-        self.sel = after;
+    /// Apply one of our own edits (shortcuts) to the primary selection.
+    pub fn apply(&mut self, e: &Edit) {
+        let part = Part::new(e.start, self.text[e.start..e.end].to_string(), e.insert.clone());
+        self.apply_multi(vec![part], vec![e.sel], Kind::Other, false);
     }
 
-    /// Apply one of our own edits (shortcuts).
-    pub fn apply(&mut self, e: &Edit) {
-        let removed = self.text[e.start..e.end].to_string();
-        let before = self.sel;
-        e.apply(&mut self.text);
+    /// Replace every selection with `text` (typing, IME, paste), keeping one undo step.
+    pub fn insert_text(&mut self, text: &str) {
+        let edits: Vec<Edit> = self
+            .sels
+            .iter()
+            .map(|s| Edit { start: s.start(), end: s.end(), insert: text.to_string(), sel: Sel::caret(s.start()) })
+            .collect();
+        let (parts, mut after) = crate::text_ops::edits_to_parts(&self.text, &edits);
+        for a in &mut after {
+            *a = Sel::caret(a.cursor + text.len());
+        }
+        let parts = parts.into_iter().map(|(s, r, i)| Part::new(s, r, i)).collect();
+        self.apply_multi(parts, after, Kind::Insert, true);
+    }
+
+    /// Apply a set of non-overlapping replacements computed against the current text.
+    pub fn apply_multi(&mut self, mut parts: Vec<Part>, after: Vec<Sel>, kind: Kind, mergeable: bool) {
+        parts.sort_by_key(|p| (p.start, p.start + p.removed.len()));
+        parts.dedup_by(|a, b| a.start == b.start && a.removed == b.removed && a.inserted == b.inserted);
+        let mut clean: Vec<Part> = Vec::new();
+        let mut end = 0;
+        for p in parts {
+            if !clean.is_empty() && p.start < end {
+                continue; // overlapping edit: keep the first one
+            }
+            end = p.start + p.removed.len();
+            clean.push(p);
+        }
+        // Map each start to its position after the edits before it, so the parts can be
+        // applied left to right (and undone right to left) with stable offsets.
+        let mut delta: isize = 0;
+        for p in clean.iter_mut() {
+            p.start = (p.start as isize + delta).max(0) as usize;
+            delta += p.inserted.len() as isize - p.removed.len() as isize;
+        }
+        let before = self.sels.clone();
+        for p in &clean {
+            self.text.replace_range(p.start..p.start + p.removed.len(), &p.inserted);
+        }
         self.rev += 1;
-        self.push(
-            Change { start: e.start, removed, inserted: e.insert.clone(), before, after: e.sel, kind: Kind::Other, at: Instant::now() },
-            false,
-        );
-        self.sel = e.sel;
+        let after = normalize_sels(&self.text, after);
+        let merge = mergeable && clean.len() == 1 && before.len() == 1 && after.len() == 1;
+        self.push(Change { parts: clean, before, after: after.clone(), kind, at: Instant::now() }, merge);
+        self.sels = after;
     }
 
     fn push(&mut self, c: Change, mergeable: bool) {
@@ -214,25 +282,25 @@ impl Doc {
         if mergeable {
             if let Some(last) = self.undo.last_mut() {
                 let recent = c.at.duration_since(last.at) < MERGE_WINDOW;
-                let word_break = c.inserted.contains('\n') || (last.inserted.ends_with(' ') && !c.inserted.starts_with(' '));
-                if recent && last.kind == c.kind && !word_break {
-                    if c.kind == Kind::Insert && c.start == last.start + last.inserted.len() {
-                        last.inserted.push_str(&c.inserted);
+                let word_break = c.parts[0].inserted.contains('\n')
+                    || (last.parts[0].inserted.ends_with(' ') && !c.parts[0].inserted.starts_with(' '));
+                if recent && last.kind == c.kind && !word_break && last.parts.len() == 1 {
+                    let (l, p) = (&mut last.parts[0], &c.parts[0]);
+                    if c.kind == Kind::Insert && p.start == l.start + l.inserted.len() {
+                        l.inserted.push_str(&p.inserted);
                         last.after = c.after;
                         last.at = c.at;
                         return;
                     }
-                    if c.kind == Kind::Delete && c.start + c.removed.len() == last.start {
-                        // backspace run
-                        last.removed.insert_str(0, &c.removed);
-                        last.start = c.start;
+                    if c.kind == Kind::Delete && p.start + p.removed.len() == l.start {
+                        l.removed.insert_str(0, &p.removed);
+                        l.start = p.start;
                         last.after = c.after;
                         last.at = c.at;
                         return;
                     }
-                    if c.kind == Kind::Delete && c.start == last.start {
-                        // forward-delete run
-                        last.removed.push_str(&c.removed);
+                    if c.kind == Kind::Delete && p.start == l.start {
+                        l.removed.push_str(&p.removed);
                         last.after = c.after;
                         last.at = c.at;
                         return;
@@ -253,24 +321,28 @@ impl Doc {
         }
     }
 
-    pub fn undo(&mut self) -> Option<Sel> {
+    pub fn undo(&mut self) -> Option<Vec<Sel>> {
         let c = self.undo.pop()?;
-        self.text.replace_range(c.start..c.start + c.inserted.len(), &c.removed);
+        for p in c.parts.iter().rev() {
+            self.text.replace_range(p.start..p.start + p.inserted.len(), &p.removed);
+        }
         self.rev += 1;
-        self.sel = c.before;
-        let s = c.before;
+        let sels = c.before.clone();
         self.redo.push(c);
-        Some(s)
+        self.sels = sels.clone();
+        Some(sels)
     }
 
-    pub fn redo(&mut self) -> Option<Sel> {
+    pub fn redo(&mut self) -> Option<Vec<Sel>> {
         let c = self.redo.pop()?;
-        self.text.replace_range(c.start..c.start + c.removed.len(), &c.inserted);
+        for p in &c.parts {
+            self.text.replace_range(p.start..p.start + p.removed.len(), &p.inserted);
+        }
         self.rev += 1;
-        self.sel = c.after;
-        let s = c.after;
+        let sels = c.after.clone();
         self.undo.push(c);
-        Some(s)
+        self.sels = sels.clone();
+        Some(sels)
     }
 }
 
@@ -293,14 +365,14 @@ mod tests {
     #[test]
     fn typing_merges_and_undoes() {
         let mut d = Doc::new(Where::Untitled(1), String::new());
-        d.sync_from_widget("a", Sel::caret(1));
-        d.sync_from_widget("ab", Sel::caret(2));
-        d.sync_from_widget("ab ", Sel::caret(3));
-        d.sync_from_widget("ab c", Sel::caret(4));
+        d.insert_text("a");
+        d.insert_text("b");
+        d.insert_text(" ");
+        d.insert_text("c");
         assert!(d.is_dirty());
-        assert_eq!(d.undo(), Some(Sel::caret(3)));
+        assert_eq!(d.undo(), Some(vec![Sel::caret(3)]));
         assert_eq!(d.text, "ab ");
-        assert_eq!(d.undo(), Some(Sel::caret(0)));
+        assert_eq!(d.undo(), Some(vec![Sel::caret(0)]));
         assert_eq!(d.text, "");
         assert!(!d.is_dirty());
         d.redo();
@@ -311,9 +383,34 @@ mod tests {
     #[test]
     fn multibyte_diff() {
         let mut d = Doc::new(Where::Untitled(1), "한글".into());
-        d.sync_from_widget("한국글", Sel::caret(6));
+        d.set_sels(vec![Sel::caret(6)]);
+        d.insert_text("!");
         d.undo();
         assert_eq!(d.text, "한글");
+    }
+
+    #[test]
+    fn multi_carets_insert_and_undo() {
+        let mut d = Doc::new(Where::Untitled(1), "abc".into());
+        d.set_sels(vec![Sel::caret(3), Sel::caret(0)]);
+        d.insert_text("X");
+        assert_eq!(d.text, "XabcX");
+        assert_eq!(d.sels, vec![Sel::caret(1), Sel::caret(5)]);
+        d.undo();
+        assert_eq!(d.text, "abc");
+        d.redo();
+        assert_eq!(d.text, "XabcX");
+    }
+
+    #[test]
+    fn normalize_merges_overlaps() {
+        let t = "abcdef";
+        let s = normalize_sels(t, vec![Sel::new(0, 2), Sel::new(1, 4), Sel::caret(3), Sel::caret(3)]);
+        assert_eq!(s, vec![Sel::new(0, 4)]);
+        let s = normalize_sels(t, vec![Sel::caret(5), Sel::caret(1)]);
+        assert_eq!(s, vec![Sel::caret(1), Sel::caret(5)]);
+        let s = normalize_sels(t, vec![Sel::caret(6), Sel::caret(0)]);
+        assert_eq!(s, vec![Sel::caret(0), Sel::caret(6)]);
     }
 
     #[test]

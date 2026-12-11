@@ -246,7 +246,7 @@ impl State {
                 vec![QRow::text(label, QAction::Choice(0))]
             }
             _ => {
-                let (l, c) = ops::line_col(&t.doc.text, t.doc.sel.cursor.min(t.doc.text.len()), t.doc.tab_size);
+                let (l, c) = ops::line_col(&t.doc.text, t.doc.sel().cursor.min(t.doc.text.len()), t.doc.tab_size);
                 vec![QRow::text(format!("Current Line: {l}, Character: {c}. Type a line number between 1 and {n} to navigate to."), QAction::None)]
             }
         }
@@ -545,24 +545,18 @@ impl State {
             "replace" => self.open_find(true),
             "editor.undo" => self.undo(),
             "editor.redo" => self.redo(),
-            "editor.cut" | "editor.copy" | "editor.paste" | "editor.selectAll" => {
-                let w = self.app.clone();
-                let id = id.to_string();
-                let g = self.g();
+            "editor.cut" => self.copy_or_cut(true),
+            "editor.copy" => self.copy_or_cut(false),
+            "editor.paste" => {
                 self.focus_ed();
-                later(move || {
-                    if let Some(a) = w.upgrade() {
-                        match id.as_str() {
-                            "editor.cut" => a.invoke_editor_cut(g),
-                            "editor.copy" => a.invoke_editor_copy(g),
-                            "editor.paste" => a.invoke_editor_paste(g),
-                            _ => {
-                                let len = a.invoke_editor_text(g).len() as i32;
-                                a.invoke_set_selection(g, 0, len);
-                            }
-                        }
-                    }
-                });
+                self.ui().invoke_editor_paste(self.g());
+            }
+            "editor.selectAll" => {
+                if let Some(i) = self.active {
+                    let len = self.tabs[i].doc.text.len();
+                    self.tabs[i].doc.set_sels(vec![Sel::new(0, len)]);
+                    self.refresh_carets(self.cur);
+                }
             }
             "editor.comment" | "editor.moveUp" | "editor.moveDown" | "editor.copyUp" | "editor.copyDown" | "editor.deleteLine"
             | "editor.indent" | "editor.outdent" | "editor.insertBelow" | "editor.insertAbove" | "editor.selectLine" | "editor.nextMatch" => {
@@ -1096,7 +1090,7 @@ impl State {
             return;
         }
         let m = self.matches();
-        let sel = self.active_tab().map(|t| t.doc.sel).unwrap_or_default();
+        let sel = self.active_tab().map(|t| t.doc.sel()).unwrap_or_default();
         let info = if m.is_empty() {
             "No results".to_string()
         } else {
@@ -1112,7 +1106,7 @@ impl State {
         self.find.text = text.to_string();
         // incremental: first match at or after the current selection start
         let m = self.matches();
-        let start = self.active_tab().map(|t| t.doc.sel.start()).unwrap_or(0);
+        let start = self.active_tab().map(|t| t.doc.sel().start()).unwrap_or(0);
         if let Some(&(s, e)) = m.iter().find(|x| x.0 >= start).or(m.first()) {
             self.select_match(s, e);
         }

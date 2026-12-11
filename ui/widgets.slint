@@ -49,6 +49,17 @@ export struct HlLine {
     spans: [HlSpan],
 }
 
+export struct HlSel {
+    line: int,
+    col: int,
+    width: int,
+}
+
+export struct Caret {
+    line: int,
+    col: int,
+}
+
 export struct ExtRow {
     kind: int, // 0 extension, 1 language grammar
     name: string,

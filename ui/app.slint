@@ -4,11 +4,11 @@ import { T } from "theme.slint";
 export { T }
 import { Icons, Icon, AppLogo } from "icons.slint";
 import {
-    TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, CheckBox, ExtBlockView, TermRun, TermRow,
+    TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, HlSel, Caret, SearchRow, ExtRow, ExtBlock, CheckBox, ExtBlockView, TermRun, TermRow,
     ToolButton, ActivityItem, TreeRowView, EditorTab, StatusItem, MenuTitle, WinButton, BlueButton, KeyCap
 } from "widgets.slint";
 
-export { TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, GroupData, TermRun, TermRow }
+export { TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, HlSel, Caret, SearchRow, ExtRow, ExtBlock, GroupData, TermRun, TermRow }
 
 export component App inherits Window {
     // ---------- window ----------
@@ -97,9 +97,11 @@ export component App inherits Window {
     callback title-button-clicked(int);
     callback editor-edited(int, string);
     callback editor-key(int, string, bool, bool, bool) -> bool;
+    callback editor-pointer(int, int, length, length, bool, bool, bool);
+    callback editor-preedit(int, string);
     callback editor-cursor-moved(int, int, int);
     callback gutter-clicked(int, int, bool);
-    callback editor-viewport(int, int, int);
+    callback editor-viewport(int, int, int, length, length);
     callback panel-link(int, string);
     callback panel-button(int, string);
     callback command(string);
@@ -263,28 +265,11 @@ export component App inherits Window {
             g1.focus-replace();
         }
     }
-    public pure function editor-cursor(g: int) -> int {
-        return g == 0 ? g0.cursor : g1.cursor;
-    }
-    public pure function editor-anchor(g: int) -> int {
-        return g == 0 ? g0.anchor : g1.anchor;
-    }
-    public pure function editor-text(g: int) -> string {
-        return g == 0 ? g0.text : g1.text;
-    }
-    public pure function editor-scroll-x(g: int) -> length {
-        return g == 0 ? g0.scroll-x : g1.scroll-x;
-    }
-    public pure function editor-scroll-y(g: int) -> length {
-        return g == 0 ? g0.scroll-y : g1.scroll-y;
-    }
     public function set-scroll(g: int, x: length, y: length) {
         if g == 0 {
-            g0.scroll-x = x;
-            g0.scroll-y = y;
+            g0.set-scroll(x, y);
         } else {
-            g1.scroll-x = x;
-            g1.scroll-y = y;
+            g1.set-scroll(x, y);
         }
     }
     public pure function editor-visible-height(g: int) -> length {
@@ -292,6 +277,29 @@ export component App inherits Window {
     }
     public pure function editor-focused(g: int) -> bool {
         return g0.editor-focused || g1.editor-focused;
+    }
+    public pure function editor-cell-w(g: int) -> length {
+        return g == 0 ? g0.cell-w : g1.cell-w;
+    }
+    public pure function editor-line-h(g: int) -> length {
+        return g == 0 ? g0.line-h : g1.line-h;
+    }
+    public pure function editor-visible-width(g: int) -> length {
+        return g == 0 ? g0.visible-width : g1.visible-width;
+    }
+    public function set-input-text(g: int, t: string) {
+        if g == 0 {
+            g0.set-input-text(t);
+        } else {
+            g1.set-input-text(t);
+        }
+    }
+    public function clear-input(g: int) {
+        if g == 0 {
+            g0.clear-input();
+        } else {
+            g1.clear-input();
+        }
     }
     public function focus-tree() {
         tree-fs.focus();
@@ -1168,14 +1176,20 @@ export component App inherits Window {
                         editor-key(t, c, s, a) => {
                             return root.editor-key(0, t, c, s, a);
                         }
+                        editor-pointer(k, x, y, sh, al, ct) => {
+                            root.editor-pointer(0, k, x, y, sh, al, ct);
+                        }
+                        editor-preedit(t) => {
+                            root.editor-preedit(0, t);
+                        }
                         editor-cursor-moved(c, a) => {
                             root.editor-cursor-moved(0, c, a);
                         }
                         gutter-clicked(l, s) => {
                             root.gutter-clicked(0, l, s);
                         }
-                        editor-viewport(f, r) => {
-                            root.editor-viewport(0, f, r);
+                        editor-viewport(f, r, x, y) => {
+                            root.editor-viewport(0, f, r, x, y);
                         }
                         panel-link(u) => {
                             root.panel-link(0, u);
@@ -1240,14 +1254,20 @@ export component App inherits Window {
                         editor-key(t, c, s, a) => {
                             return root.editor-key(1, t, c, s, a);
                         }
+                        editor-pointer(k, x, y, sh, al, ct) => {
+                            root.editor-pointer(1, k, x, y, sh, al, ct);
+                        }
+                        editor-preedit(t) => {
+                            root.editor-preedit(1, t);
+                        }
                         editor-cursor-moved(c, a) => {
                             root.editor-cursor-moved(1, c, a);
                         }
                         gutter-clicked(l, s) => {
                             root.gutter-clicked(1, l, s);
                         }
-                        editor-viewport(f, r) => {
-                            root.editor-viewport(1, f, r);
+                        editor-viewport(f, r, x, y) => {
+                            root.editor-viewport(1, f, r, x, y);
                         }
                         panel-link(u) => {
                             root.panel-link(1, u);

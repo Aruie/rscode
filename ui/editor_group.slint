@@ -1,7 +1,8 @@
 import { ScrollView } from "std-widgets.slint";
 import { T } from "theme.slint";
 import { Icons, Icon } from "icons.slint";
-import { TabItem, Crumb, HlLine, ExtBlock, ToolButton, EditorTab, KeyCap, ExtBlockView } from "widgets.slint";
+import { TabItem, Crumb, HlLine, HlSel, Caret, ExtBlock, ToolButton, EditorTab, KeyCap, ExtBlockView } from "widgets.slint";
+import { CodeEditor } from "code_editor.slint";
 
 // Everything one editor group shows. kind: 0 empty, 1 text, 2 message, 3 preview
 export struct GroupData {
@@ -15,6 +16,15 @@ export struct GroupData {
     cursor-line: int,
     hl-active: bool,
     hl-lines: [HlLine],
+    sels: [HlSel],
+    carets: [Caret],
+    preedit-text: string,
+    preedit-line: int,
+    preedit-col: int,
+    ime-line: int,
+    ime-col: int,
+    max-cols: int,
+    show-caret-line: bool,
     blocks: [ExtBlock],
     title-button: bool,
     active: bool,
@@ -40,7 +50,7 @@ export component EditorGroup inherits Rectangle {
     callback editor-key(string, bool, bool, bool) -> bool;
     callback editor-cursor-moved(int, int);
     callback gutter-clicked(int, bool);
-    callback editor-viewport(int, int);
+    callback editor-viewport(int, int, length, length);
     callback panel-link(string);
     callback panel-button(string);
 
@@ -60,48 +70,48 @@ export component EditorGroup inherits Rectangle {
     callback find-toggle-replace();
     callback find-toggle(string);
 
-    out property <int> cursor: ti.cursor-position-byte-offset;
-    out property <int> anchor: ti.anchor-position-byte-offset;
-    out property <string> text: ti.text;
-    in-out property <length> scroll-x <=> sv.content-x;
-    in-out property <length> scroll-y <=> sv.content-y;
-    out property <length> visible-height: sv.visible-height;
-    out property <bool> editor-focused: ti.has-focus;
-    out property <length> line-h: ti.preferred-height / max(1, root.data.line-count);
-    in-out property <length> caret-x;
-    in-out property <length> caret-y;
-    in-out property <bool> caret-on: true;
-    out property <int> view-first: max(0, floor(-sv.content-y / root.line-h));
-    out property <int> view-rows: ceil(sv.visible-height / root.line-h) + 1;
-    changed view-first => {
-        root.editor-viewport(root.view-first, root.view-rows);
-    }
-    changed view-rows => {
-        root.editor-viewport(root.view-first, root.view-rows);
-    }
+    out property <length> visible-height: ce.visible-height;
+    out property <length> visible-width: ce.visible-width;
+    out property <bool> editor-focused: ce.focused;
+    out property <length> line-h: ce.line-h;
+    out property <length> cell-w: ce.cell-w;
+    out property <int> view-first: ce.view-first;
+    out property <int> view-rows: ce.view-rows;
     changed editor-focused => {
         if self.editor-focused {
             root.activated();
         }
     }
 
+    callback editor-pointer(int, length, length, bool, bool, bool);
+    callback editor-preedit(string);
+
     public function set-text(t: string) {
-        ti.text = t;
+        // text is pushed through data.hl-lines now
+    }
+    public function set-scroll(x: length, y: length) {
+        ce.set-scroll(x, y);
+    }
+    public function set-input-text(t: string) {
+        ce.set-input-text(t);
+    }
+    public function clear-input() {
+        ce.clear-input();
     }
     public function set-selection(anchor: int, focus: int) {
-        ti.set-selection-offsets(anchor, focus);
+        // carets are pushed through data.carets now
     }
     public function focus-editor() {
-        ti.focus();
+        ce.focus-editor();
     }
     public function copy() {
-        ti.copy();
+        ce.copy();
     }
     public function cut() {
-        ti.cut();
+        ce.cut();
     }
     public function paste() {
-        ti.paste();
+        ce.paste();
     }
     public function focus-find() {
         find-input.focus();
@@ -110,16 +120,6 @@ export component EditorGroup inherits Rectangle {
     public function focus-replace() {
         replace-input.focus();
         replace-input.select-all();
-    }
-
-    private property <length> ch: root.editor-font-size * 0.55;
-    private property <length> gutter-w: max(5, root.data.line-digits) * root.ch + 34px;
-    Timer {
-        interval: 530ms;
-        running: root.data.hl-active && root.editor-focused;
-        triggered => {
-            root.caret-on = !root.caret-on;
-        }
     }
 
     VerticalLayout {
@@ -334,127 +334,40 @@ export component EditorGroup inherits Rectangle {
                     }
                 }
 
-                sv := ScrollView {
+                ce := CodeEditor {
                     visible: root.text-visible;
-                    content-width: max(self.visible-width, root.gutter-w + ti.preferred-width + 60px);
-                    content-height: max(self.visible-height, ti.preferred-height + self.visible-height - root.line-h);
-
-                    // current line highlight
-                    Rectangle {
-                        x: -sv.content-x + root.gutter-w;
-                        y: root.data.cursor-line * root.line-h;
-                        width: sv.visible-width - root.gutter-w;
-                        height: root.line-h;
-                        border-width: 2px;
-                        border-color: T.line-highlight;
-                        visible: ti.cursor-position-byte-offset == ti.anchor-position-byte-offset;
+                    lines: root.data.hl-lines;
+                    sels: root.data.sels;
+                    carets: root.data.carets;
+                    line-count: root.data.line-count;
+                    line-digits: root.data.line-digits;
+                    cursor-line: root.data.cursor-line;
+                    max-cols: root.data.max-cols;
+                    font-size: root.editor-font-size;
+                    read-only: root.data.read-only;
+                    show-caret-line: root.data.show-caret-line;
+                    preedit-text: root.data.preedit-text;
+                    preedit-line: root.data.preedit-line;
+                    preedit-col: root.data.preedit-col;
+                    ime-line: root.data.ime-line;
+                    ime-col: root.data.ime-col;
+                    key(t, c, sh, al) => {
+                        return root.editor-key(t, c, sh, al);
                     }
-
-                    ti := TextInput {
-                        x: root.gutter-w;
-                        y: 0;
-                        width: max(sv.visible-width - root.gutter-w, self.preferred-width + 40px);
-                        height: max(sv.visible-height, self.preferred-height);
-                        single-line: false;
-                        wrap: no-wrap;
-                        read-only: root.data.read-only;
-                        enabled: root.text-visible;
-                        font-family: T.mono-font;
-                        font-size: root.editor-font-size;
-                        line-height-factor: 1.17;
-                        // with a grammar the text is drawn by the colored overlay below,
-                        // so the input only draws the selection background
-                        color: root.data.hl-active ? transparent : #cccccc;
-                        selection-background-color: T.selection;
-                        selection-foreground-color: root.data.hl-active ? transparent : #cccccc;
-                        text-cursor-width: 2px;
-                        page-height: sv.visible-height;
-                        edited => {
-                            root.editor-edited(self.text);
-                        }
-                        key-pressed(e) => {
-                            if root.editor-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) {
-                                return EventResult.accept;
-                            }
-                            return EventResult.reject;
-                        }
-                        cursor-position-changed(p) => {
-                            // keep the cursor visible (TextInput does not scroll by itself)
-                            if p.y + sv.content-y < 0 {
-                                sv.content-y = -p.y;
-                            } else if p.y + root.line-h + sv.content-y > sv.visible-height {
-                                sv.content-y = min(0px, sv.visible-height - p.y - root.line-h);
-                            }
-                            if p.x + sv.content-x < 0 {
-                                sv.content-x = min(0px, -p.x + 20px);
-                            } else if p.x + sv.content-x > sv.visible-width - root.gutter-w - 30px {
-                                sv.content-x = min(0px, sv.visible-width - root.gutter-w - 30px - p.x);
-                            }
-                            root.caret-x = p.x;
-                            root.caret-y = p.y;
-                            root.caret-on = true;
-                            root.editor-cursor-moved(self.cursor-position-byte-offset, self.anchor-position-byte-offset);
-                        }
+                    input(t) => {
+                        root.editor-edited(t);
                     }
-
-                    // colored text, only for the visible lines
-                    for l in root.data.hl-lines: HorizontalLayout {
-                        x: root.gutter-w;
-                        y: l.line * root.line-h;
-                        height: root.line-h;
-                        spacing: 0;
-                        alignment: start;
-                        for sp in l.spans: Text {
-                            text: sp.text;
-                            color: sp.color;
-                            font-family: T.mono-font;
-                            font-size: root.editor-font-size;
-                            line-height-factor: 1.17;
-                            vertical-alignment: top;
-                            wrap: no-wrap;
-                        }
+                    pointer(kind, x, y, sh, al, ct) => {
+                        root.editor-pointer(kind, x, y, sh, al, ct);
                     }
-
-                    // the input's own caret is invisible while its text color is transparent
-                    if root.data.hl-active && ti.has-focus && root.caret-on && ti.cursor-position-byte-offset == ti.anchor-position-byte-offset: Rectangle {
-                        x: root.gutter-w + root.caret-x;
-                        y: root.caret-y;
-                        width: 2px;
-                        height: root.line-h;
-                        background: #aeafad;
+                    gutter(l, sh) => {
+                        root.gutter-clicked(l, sh);
                     }
-
-                    // gutter (line numbers), fixed horizontally, only visible lines are created
-                    Rectangle {
-                        x: -sv.content-x;
-                        y: -sv.content-y;
-                        width: root.gutter-w;
-                        height: sv.visible-height;
-                        background: T.bg-editor;
-                        clip: true;
-                        property <int> first: max(0, floor(-sv.content-y / root.line-h));
-                        property <int> rows: ceil(sv.visible-height / root.line-h) + 1;
-                        for i in self.rows: Text {
-                            property <int> ln: parent.first + i;
-                            x: 0;
-                            y: self.ln * root.line-h + sv.content-y;
-                            width: root.gutter-w - 26px;
-                            height: root.line-h;
-                            visible: self.ln < root.data.line-count;
-                            text: self.ln + 1;
-                            font-family: T.mono-font;
-                            font-size: root.editor-font-size;
-                            color: self.ln == root.data.cursor-line ? T.line-num-active : T.line-num;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
-                        gta := TouchArea {
-                            pointer-event(e) => {
-                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                    root.gutter-clicked(floor((self.mouse-y - sv.content-y) / root.line-h), e.modifiers.shift);
-                                }
-                            }
-                        }
+                    viewport(f, r, x, y) => {
+                        root.editor-viewport(f, r, x, y);
+                    }
+                    preedit(t) => {
+                        root.editor-preedit(t);
                     }
                 }
             }

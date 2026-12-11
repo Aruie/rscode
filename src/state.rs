@@ -7,7 +7,7 @@ use crate::remote::{self, Event, Req};
 use crate::ssh_config::{self, HostEntry};
 use crate::text_ops::{self as ops, Edit, Sel};
 use crate::tree::Tree;
-use crate::{App, Crumb, ExtBlock, ExtRow, GroupData, HlLine, HlSpan, HostRow, MenuItemData, QuickItem, SearchRow, TabItem, Toast, TreeRow};
+use crate::{App, Caret, Crumb, ExtBlock, ExtRow, GroupData, HlLine, HlSel, HlSpan, HostRow, MenuItemData, QuickItem, SearchRow, TabItem, Toast, TreeRow};
 use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
@@ -101,6 +101,17 @@ struct Group {
     drop_kind: i32,
     drop_label: String,
     hl: Rc<VecModel<HlLine>>,
+    sel_m: Rc<VecModel<HlSel>>,
+    caret_m: Rc<VecModel<Caret>>,
+    preedit: String,
+    preedit_line: usize,
+    preedit_col: usize,
+    ime_line: usize,
+    ime_col: usize,
+    max_cols: usize,
+    show_caret_line: bool,
+    scroll_x: f32,
+    scroll_y: f32,
     tabs_m: Rc<VecModel<TabItem>>,
     crumbs_m: Rc<VecModel<Crumb>>,
     blocks_m: Rc<VecModel<ExtBlock>>,
@@ -118,6 +129,17 @@ impl Group {
             drop_kind: 0,
             drop_label: String::new(),
             hl: Rc::new(VecModel::default()),
+            sel_m: Rc::new(VecModel::default()),
+            caret_m: Rc::new(VecModel::default()),
+            preedit: String::new(),
+            preedit_line: 0,
+            preedit_col: 0,
+            ime_line: 0,
+            ime_col: 0,
+            max_cols: 1,
+            show_caret_line: true,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
             tabs_m: Rc::new(VecModel::default()),
             crumbs_m: Rc::new(VecModel::default()),
             blocks_m: Rc::new(VecModel::default()),
@@ -292,6 +314,9 @@ pub struct State {
     /// file dragged over the editor: overlay is up and this is the target group (0 left/current, 1 right)
     drop_active: bool,
     drop_zone: i32,
+    drag_active: bool,
+    drag_anchor: usize,
+    drag_sels: Vec<Sel>,
     stats: crate::stats::Stats,
     stats_timer: slint::Timer,
     exts: Vec<crate::ext::Ext>,
@@ -365,6 +390,9 @@ impl State {
             pending_reveal: None,
             drop_active: false,
             drop_zone: 0,
+            drag_active: false,
+            drag_anchor: 0,
+            drag_sels: Vec::new(),
             stats: crate::stats::Stats::new(),
             stats_timer: slint::Timer::default(),
             exts: Vec::new(),
@@ -465,22 +493,8 @@ impl State {
         self.cur as i32
     }
 
-    fn widget_sel(&self) -> Sel {
-        let app = self.ui();
-        Sel::new(app.invoke_editor_anchor(self.g()).max(0) as usize, app.invoke_editor_cursor(self.g()).max(0) as usize)
-    }
-
     fn focus_ed(&self) {
         self.ui().invoke_focus_editor(self.g());
-    }
-
-    fn scroll_y(&self) -> f32 {
-        self.ui().invoke_editor_scroll_y(self.g())
-    }
-
-    fn set_scroll_y(&self, y: f32) {
-        let app = self.ui();
-        app.invoke_set_scroll(self.g(), app.invoke_editor_scroll_x(self.g()), y);
     }
 
     /// Recompute `active` from the current group.
@@ -522,6 +536,15 @@ impl State {
             drop_kind: gr.drop_kind,
             drop_label: gr.drop_label.as_str().into(),
             hl_lines: rows_model(&gr.hl),
+            sels: rows_model(&gr.sel_m),
+            carets: rows_model(&gr.caret_m),
+            preedit_text: gr.preedit.as_str().into(),
+            preedit_line: gr.preedit_line as i32,
+            preedit_col: gr.preedit_col as i32,
+            ime_line: gr.ime_line as i32,
+            ime_col: gr.ime_col as i32,
+            max_cols: gr.max_cols as i32,
+            show_caret_line: gr.show_caret_line,
             blocks: rows_model(&gr.blocks_m),
             title_button: kind == 1 && self.title_button_for(g),
             active: g == self.cur && (self.split || g == 0),
@@ -532,10 +555,6 @@ impl State {
             app.set_group1(data);
         }
         app.set_split(self.split);
-    }
-
-    pub fn is_cur(&self, g: usize) -> bool {
-        g == self.cur
     }
 
     /// Make group `g` the current one (keyboard focus moved there).
@@ -624,7 +643,7 @@ impl State {
         };
         app.set_editor_visible(true);
         let d = &t.doc;
-        let sel = d.sel;
+        let sel = d.sel();
         let (l, c) = ops::line_col(&d.text, sel.cursor.min(d.text.len()), d.tab_size);
         let mut lncol = format!("Ln {l}, Col {c}");
         if !sel.is_empty() {
@@ -639,17 +658,6 @@ impl State {
         if self.groups[g].cursor_line != l - 1 {
             self.groups[g].cursor_line = l - 1;
             self.push_group(g);
-        }
-    }
-
-    fn refresh_line_info(&mut self) {
-        let g = self.cur;
-        if let Some(t) = self.active_tab() {
-            let n = t.doc.text.bytes().filter(|&b| b == b'\n').count() + 1;
-            if self.groups[g].line_count != n {
-                self.groups[g].line_count = n;
-                self.push_group(g);
-            }
         }
     }
 
@@ -775,50 +783,34 @@ impl State {
 
     /// Put group `g`'s active tab into that group's widget.
     fn load_group(&mut self, g: usize) {
-        let app = self.ui();
         self.refresh_tabs();
-        let gi = g as i32;
         match self.active_in(g) {
             Some(i) if self.tabs[i].preview.is_none() => {
-                let t = &self.tabs[i];
-                app.invoke_set_text(gi, t.doc.text.as_str().into());
-                let (sel, scroll) = (t.doc.sel, t.scroll);
-                let n = t.doc.text.bytes().filter(|&b| b == b'\n').count() + 1;
-                app.invoke_set_selection(gi, sel.anchor as i32, sel.cursor as i32);
-                app.invoke_set_scroll(gi, scroll.0, scroll.1);
-                let (l, _) = ops::line_col(&t.doc.text, sel.cursor.min(t.doc.text.len()), t.doc.tab_size);
-                self.groups[g].line_count = n;
-                self.groups[g].cursor_line = l - 1;
+                let scroll = self.tabs[i].scroll;
+                self.groups[g].scroll_x = scroll.0;
+                self.groups[g].scroll_y = scroll.1;
                 self.groups[g].blocks_m.set_vec(Vec::new());
+                let app = self.ui();
+                app.invoke_set_scroll(g as i32, scroll.0, scroll.1);
             }
-            Some(_) => {
-                app.invoke_set_text(gi, "".into());
-                self.render_preview(g);
-            }
-            None => {
-                app.invoke_set_text(gi, "".into());
-                self.groups[g].blocks_m.set_vec(Vec::new());
-            }
+            Some(_) => self.render_preview(g),
+            None => self.groups[g].blocks_m.set_vec(Vec::new()),
         }
-        self.refresh_visible(g);
+        self.refresh_editor_view(g);
         self.schedule_highlight();
-        self.push_group(g);
     }
 
-    /// Our own edit was applied to the active doc; push it to the widget.
-    fn push_text(&mut self, sel: Sel) {
-        let app = self.ui();
+    /// Our own edit was applied to the active doc; refresh the editor models.
+    fn push_text(&mut self, sels: Vec<Sel>) {
         let Some(i) = self.active else { return };
-        app.invoke_set_text(self.g(), self.tabs[i].doc.text.as_str().into());
-        app.invoke_set_selection(self.g(), sel.anchor as i32, sel.cursor as i32);
-        self.tabs[i].doc.sel = sel;
+        self.tabs[i].doc.set_sels(sels);
         self.after_text_change();
+        self.scroll_to_caret();
     }
 
     fn after_text_change(&mut self) {
-        self.refresh_line_info();
         self.refresh_status();
-        self.refresh_visible(self.cur);
+        self.refresh_editor_view(self.cur);
         self.schedule_highlight();
         self.schedule_previews();
         let was_dirty: Vec<bool> = (0..2).flat_map(|g| self.groups[g].tabs_m.iter().map(|t| t.dirty).collect::<Vec<_>>()).collect();
@@ -877,104 +869,55 @@ impl State {
         }
     }
 
-    pub fn editor_viewport(&mut self, g: usize, first: usize, rows: usize) {
+    pub fn editor_viewport(&mut self, g: usize, first: usize, rows: usize, x: f32, y: f32) {
         self.groups[g].view_first = first;
         self.groups[g].view_rows = rows.max(1);
-        self.refresh_visible(g);
+        self.groups[g].scroll_x = x;
+        self.groups[g].scroll_y = y;
+        self.refresh_editor_view(g);
     }
 
-    /// Rebuild the colored overlay for the visible lines of group `g` (plus a small margin).
+    /// Rebuild the editor models for group `g`.
     fn refresh_visible(&mut self, g: usize) {
-        let doc = self
-            .active_in(g)
-            .map(|i| &self.tabs[i])
-            .filter(|t| t.preview.is_none())
-            .map(|t| &t.doc)
-            .filter(|d| d.grammar.is_some() && d.message.is_empty());
-        let gr = &self.groups[g];
-        let Some(d) = doc else {
-            gr.hl.set_vec(Vec::new());
-            if gr.hl_active {
-                self.groups[g].hl_active = false;
-                self.push_group(g);
-            }
-            return;
-        };
-        let first = gr.view_first.saturating_sub(2);
-        let last = gr.view_first + gr.view_rows + 2;
-        let text = d.text.as_str();
-        let mut ls = ops::line_offset(text, first);
-        let mut idx = ops::line_index(text, ls);
-        let mut lines = Vec::with_capacity(last - first);
-        while idx <= last {
-            let le = ops::line_end(text, ls);
-            let spans: Vec<HlSpan> = crate::syntax::line_runs(text, ls, le, &d.spans)
-                .into_iter()
-                .map(|(t, c)| HlSpan { text: t.into(), color: lang::color(c) })
-                .collect();
-            lines.push(HlLine { line: idx as i32, spans: ModelRc::from(Rc::new(VecModel::from(spans))) });
-            if le >= text.len() {
-                break;
-            }
-            ls = le + 1;
-            idx += 1;
-        }
-        gr.hl.set_vec(lines);
-        if !gr.hl_active {
-            self.groups[g].hl_active = true;
-            self.push_group(g);
-        }
+        self.refresh_editor_view(g);
     }
 
     fn save_view_state(&mut self) {
-        let app = self.ui();
         if let Some(i) = self.active {
             if self.tabs[i].doc.message.is_empty() && self.tabs[i].preview.is_none() {
-                self.tabs[i].scroll = (app.invoke_editor_scroll_x(self.g()), app.invoke_editor_scroll_y(self.g()));
-                self.tabs[i].doc.sel = self.widget_sel();
+                let g = self.cur;
+                self.tabs[i].scroll = (self.groups[g].scroll_x, self.groups[g].scroll_y);
+                let s = self.widget_sel();
+                self.tabs[i].doc.set_sel(s);
             }
         }
     }
 
     pub fn editor_edited(&mut self, text: &str) {
-        let sel = self.widget_sel();
-        let Some(i) = self.active else { return };
-        self.tabs[i].doc.sync_from_widget(text, sel);
-        self.after_text_change();
-    }
-
-    pub fn editor_cursor_moved(&mut self, cursor: usize, anchor: usize) {
-        let app = self.ui();
-        let Some(i) = self.active else { return };
-        let d = &mut self.tabs[i].doc;
-        // text not synced yet means this move belongs to an edit in flight
-        if app.invoke_editor_text(self.cur as i32).len() == d.text.len() && d.sel.cursor != cursor {
-            d.break_merge();
-        }
-        d.sel = Sel::new(anchor, cursor);
-        self.refresh_status();
+        self.editor_input(text);
     }
 
     fn apply_edit(&mut self, e: Edit) {
         let Some(i) = self.active else { return };
-        self.tabs[i].doc.sel = self.widget_sel();
+        let ws = self.widget_sel();
+        self.tabs[i].doc.set_sel(ws);
         self.tabs[i].doc.apply(&e);
-        self.push_text(e.sel);
+        self.push_text(vec![e.sel]);
     }
 
     fn set_sel(&mut self, sel: Sel) {
-        let app = self.ui();
-        app.invoke_set_selection(self.g(), sel.anchor as i32, sel.cursor as i32);
         if let Some(i) = self.active {
-            self.tabs[i].doc.sel = sel;
+            self.tabs[i].doc.set_sels(vec![sel]);
             self.tabs[i].doc.break_merge();
         }
+        self.refresh_carets(self.cur);
+        self.scroll_to_caret();
         self.refresh_status();
     }
 
-    fn center_line(&self, line0: usize) {
+    fn center_line(&mut self, line0: usize) {
         let app = self.ui();
-        let lh = app.get_line_h();
+        let lh = app.invoke_editor_line_h(self.g());
         let vis = app.invoke_editor_visible_height(self.g());
         let y = -(line0 as f32 * lh - vis / 2.0 + lh / 2.0);
         self.set_scroll_y(y.min(0.0));
@@ -982,146 +925,20 @@ impl State {
 
     /// Editor-specific keys. Returns true when handled (the widget must not handle it).
     pub fn editor_key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
-        let Some(i) = self.active else { return false };
-        if self.tabs[i].doc.read_only || self.tabs[i].preview.is_some() {
-            return false;
-        }
-        let sel = self.widget_sel();
-        let text: &str = &shortcut_key(text, ctrl, alt);
-        let lower = text.to_lowercase();
-        let k = lower.as_str();
-        let d = &self.tabs[i].doc;
-        let (tab, unit, use_tabs) = (d.tab_size, d.indent_unit(), d.use_tabs);
-        let t = d.text.as_str();
-        let multi_line = !sel.is_empty() && t[sel.start()..sel.end()].contains('\n');
-
-        let edit: Option<Edit> = if (is_key(text, Key::Tab) && shift) || is_key(text, Key::Backtab) {
-            if ctrl { return false; }
-            Some(ops::outdent_lines(t, sel, tab))
-        } else if is_key(text, Key::Tab) {
-            if ctrl || alt {
-                return false;
-            }
-            Some(if multi_line { ops::indent_lines(t, sel, &unit) } else { ops::tab_insert(t, sel, use_tabs, tab) })
-        } else if is_key(text, Key::Return) {
-            match (ctrl, shift) {
-                (false, _) if !alt => Some(ops::newline(t, sel, &unit)),
-                (true, false) => Some(ops::insert_line(t, sel, false)),
-                (true, true) => Some(ops::insert_line(t, sel, true)),
-                _ => None,
-            }
-        } else if is_key(text, Key::Backspace) && !ctrl && !alt && !shift {
-            ops::backspace(t, sel, tab)
-        } else if (is_key(text, Key::UpArrow) || is_key(text, Key::DownArrow)) && alt && !ctrl {
-            let up = is_key(text, Key::UpArrow);
-            if shift { Some(ops::copy_lines(t, sel, up)) } else { ops::move_lines(t, sel, up) }
-        } else if (is_key(text, Key::UpArrow) || is_key(text, Key::DownArrow)) && ctrl && !alt && !shift {
-            // Ctrl+Up/Down scrolls one line without moving the cursor
-            let app = self.ui();
-            let lh = app.get_line_h();
-            let dy = if is_key(text, Key::UpArrow) { lh } else { -lh };
-            self.set_scroll_y((self.scroll_y() + dy).min(0.0));
-            return true;
-        } else if is_key(text, Key::Home) && !ctrl && !alt {
-            let s = ops::smart_home(t, sel, shift);
-            self.set_sel(s);
-            return true;
-        } else if ctrl && !alt {
-            match (k, shift) {
-                ("k", true) => Some(ops::delete_lines(t, sel)),
-                ("/", false) | ("7", false) => ops::toggle_line_comment(t, sel, d.comment_token()),
-                ("]", false) => Some(ops::indent_lines(t, sel, &unit)),
-                ("[", false) => Some(ops::outdent_lines(t, sel, tab)),
-                ("l", false) => {
-                    let s = ops::select_line(t, sel);
-                    self.set_sel(s);
-                    return true;
-                }
-                ("d", false) => {
-                    self.next_occurrence(sel);
-                    return true;
-                }
-                ("z", false) => {
-                    self.undo();
-                    return true;
-                }
-                ("y", false) | ("z", true) => {
-                    self.redo();
-                    return true;
-                }
-                ("c", false) if sel.is_empty() => {
-                    // copy the whole line
-                    let ls = ops::line_start(t, sel.cursor);
-                    let le = (ops::line_end(t, sel.cursor) + 1).min(t.len());
-                    let app = self.ui();
-                    let g = self.g();
-                    app.invoke_set_selection(g, ls as i32, le as i32);
-                    app.invoke_editor_copy(g);
-                    app.invoke_set_selection(g, sel.anchor as i32, sel.cursor as i32);
-                    return true;
-                }
-                ("x", false) if sel.is_empty() => {
-                    let ls = ops::line_start(t, sel.cursor);
-                    let le = (ops::line_end(t, sel.cursor) + 1).min(t.len());
-                    let g = self.g();
-                    self.ui().invoke_set_selection(g, ls as i32, le as i32);
-                    let w = self.app.clone();
-                    later(move || {
-                        if let Some(a) = w.upgrade() {
-                            a.invoke_editor_cut(g);
-                        }
-                    });
-                    return true;
-                }
-                _ => None,
-            }
-        } else if !ctrl && !alt {
-            let mut chars = text.chars();
-            match (chars.next(), chars.next()) {
-                (Some(c), None) if "([{\"'`)]}".contains(c) => ops::type_char(t, sel, c),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        match edit {
-            Some(e) => {
-                self.apply_edit(e);
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn next_occurrence(&mut self, sel: Sel) {
-        let Some(i) = self.active else { return };
-        let t = &self.tabs[i].doc.text;
-        if sel.is_empty() {
-            let (s, e) = ops::word_at(t, sel.cursor);
-            if s < e {
-                self.set_sel(Sel::new(s, e));
-            }
-            return;
-        }
-        let needle = t[sel.start()..sel.end()].to_string();
-        let matches = ops::find_all(t, &needle, true, false, 100_000);
-        let next = matches.iter().find(|m| m.0 >= sel.end()).or(matches.first()).copied();
-        if let Some((s, e)) = next {
-            self.set_sel(Sel::new(s, e));
-        }
+        self.editor_key_multi(text, ctrl, shift, alt)
     }
 
     fn undo(&mut self) {
         let Some(i) = self.active else { return };
-        if let Some(s) = self.tabs[i].doc.undo() {
-            self.push_text(s);
+        if let Some(sels) = self.tabs[i].doc.undo() {
+            self.push_text(sels);
         }
     }
 
     fn redo(&mut self) {
         let Some(i) = self.active else { return };
-        if let Some(s) = self.tabs[i].doc.redo() {
-            self.push_text(s);
+        if let Some(sels) = self.tabs[i].doc.redo() {
+            self.push_text(sels);
         }
     }
 
@@ -1135,7 +952,7 @@ impl State {
         }
         let e = (ops::line_end(t, s) + 1).min(t.len());
         let sel = if shift {
-            let cur = self.widget_sel();
+            let cur = self.tabs[i].doc.sel();
             if s < cur.anchor { Sel::new(cur.anchor.max(e), s) } else { Sel::new(cur.start(), e) }
         } else {
             Sel::new(s, e)
@@ -1143,9 +960,12 @@ impl State {
         self.focus_ed();
         self.set_sel(sel);
     }
+
+
 }
 
 
+mod editor;
 mod ext;
 mod files;
 mod input;

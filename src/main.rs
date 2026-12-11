@@ -149,15 +149,14 @@ pub(crate) fn wire(app: &App) {
             });
         }
     });
-    app.on_editor_cursor_moved(|g, c, a| {
-        with_state(|s| {
-            if s.is_cur(g as usize) {
-                s.editor_cursor_moved(c.max(0) as usize, a.max(0) as usize)
-            }
-        });
+    app.on_editor_viewport(|g, first, rows, x, y| {
+        with_state(|s| s.editor_viewport(g as usize, first.max(0) as usize, rows.max(0) as usize, x, y));
     });
-    app.on_editor_viewport(|g, first, rows| {
-        with_state(|s| s.editor_viewport(g as usize, first.max(0) as usize, rows.max(0) as usize));
+    app.on_editor_pointer(|g, kind, x, y, shift, alt, ctrl| {
+        with_state(|s| s.editor_pointer(g as usize, kind, x, y, shift, alt, ctrl));
+    });
+    app.on_editor_preedit(|g, text| {
+        with_state(|s| s.editor_preedit(g as usize, &text));
     });
     app.on_gutter_clicked(|g, line, shift| {
         with_state(|s| {

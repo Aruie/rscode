@@ -4374,6 +4374,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-highlight",
  "tree-sitter-language",
+ "unicode-width",
  "windows-sys 0.61.2",
 ]
 

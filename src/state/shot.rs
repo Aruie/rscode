@@ -57,9 +57,9 @@ impl State {
             }
             "dialog" => {
                 let i = self.active.unwrap();
-                let mut d = self.tabs[i].doc.text.clone();
-                d.insert_str(0, "// edit\n");
-                self.tabs[i].doc.sync_from_widget(&d, Sel::caret(8));
+                self.tabs[i].doc.set_sels(vec![Sel::caret(0)]);
+                self.tabs[i].doc.insert_text("// edit\n");
+                self.tabs[i].doc.set_sel(Sel::caret(8));
                 self.load_editor();
                 self.request_close_tab(i);
             }

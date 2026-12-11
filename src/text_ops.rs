@@ -74,9 +74,27 @@ fn leading_ws(line: &str) -> &str {
     &line[..n]
 }
 
-/// Visual column (tabs expand to `tab` columns).
-fn visual_width(s: &str, tab: usize) -> usize {
-    s.chars().fold(0, |c, ch| if ch == '\t' { c + tab - c % tab } else { c + 1 })
+/// Visual column (tabs expand to `tab` columns, wide characters count 2).
+pub fn visual_width(s: &str, tab: usize) -> usize {
+    s.chars().fold(0, |c, ch| {
+        if ch == '\t' {
+            c + tab - c % tab
+        } else {
+            c + unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+        }
+    })
+}
+
+/// Byte offset of a visual column inside one line.
+pub fn offset_at_cell(line: &str, cell: usize, tab: usize) -> usize {
+    let mut c = 0;
+    for (i, ch) in line.char_indices() {
+        if c >= cell {
+            return i;
+        }
+        c += if ch == '\t' { tab - c % tab } else { unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) };
+    }
+    line.len()
 }
 
 /// The block of whole lines touched by a selection: (start of first line, end of last line).
@@ -405,6 +423,60 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+pub fn word_left(text: &str, pos: usize) -> usize {
+    let mut i = pos;
+    while i > 0 {
+        let c = text[..i].chars().next_back().unwrap();
+        if !c.is_whitespace() {
+            break;
+        }
+        i -= c.len_utf8();
+    }
+    if i == 0 {
+        return 0;
+    }
+    let c = text[..i].chars().next_back().unwrap();
+    if is_word(c) {
+        while i > 0 {
+            let c = text[..i].chars().next_back().unwrap();
+            if !is_word(c) {
+                break;
+            }
+            i -= c.len_utf8();
+        }
+    } else {
+        i -= c.len_utf8();
+    }
+    i
+}
+
+pub fn word_right(text: &str, pos: usize) -> usize {
+    let mut i = pos;
+    while i < text.len() {
+        let c = text[i..].chars().next().unwrap();
+        if !c.is_whitespace() {
+            break;
+        }
+        i += c.len_utf8();
+    }
+    if i >= text.len() {
+        return text.len();
+    }
+    let c = text[i..].chars().next().unwrap();
+    if is_word(c) {
+        while i < text.len() {
+            let c = text[i..].chars().next().unwrap();
+            if !is_word(c) {
+                break;
+            }
+            i += c.len_utf8();
+        }
+    } else {
+        i += c.len_utf8();
+    }
+    i
+}
+
 pub fn word_at(text: &str, pos: usize) -> (usize, usize) {
     let mut s = pos;
     for (i, c) in text[..pos].char_indices().rev() {
@@ -473,14 +545,14 @@ pub fn line_col(text: &str, pos: usize, tab: usize) -> (usize, usize) {
 pub fn offset_of(text: &str, line: usize, col: usize) -> usize {
     let ls = line_offset(text, line.saturating_sub(1));
     let le = line_end(text, ls);
-    let mut p = ls;
-    for (n, (i, c)) in text[ls..le].char_indices().enumerate() {
-        if n + 1 >= col {
+    let mut c = 1;
+    for (i, ch) in text[ls..le].char_indices() {
+        if c >= col {
             return ls + i;
         }
-        p = ls + i + c.len_utf8();
+        c += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0).max(1);
     }
-    p
+    le
 }
 
 #[cfg(test)]
@@ -582,8 +654,8 @@ mod tests {
         assert_eq!(smart_home(t, Sel::caret(6), false), Sel::caret(4));
         assert_eq!(smart_home(t, Sel::caret(4), false), Sel::caret(0));
         assert_eq!(select_line("a\nb", Sel::caret(0)), Sel::new(0, 2));
-        assert_eq!(line_col("a\n한글x", 8, 4), (2, 3));
-        assert_eq!(offset_of("a\n한글x", 2, 3), 8);
+        assert_eq!(line_col("a\n한글x", 8, 4), (2, 5));
+        assert_eq!(offset_of("a\n한글x", 2, 5), 8);
     }
 
     #[test]
@@ -592,5 +664,60 @@ mod tests {
         assert_eq!(find_all(t, "foo", false, false, 100).len(), 3);
         assert_eq!(find_all(t, "foo", true, false, 100).len(), 2);
         assert_eq!(find_all(t, "foo", false, true, 100).len(), 2);
+    }
+}
+
+/// Map a position through a set of edits (sorted, non-overlapping), skipping `skip`.
+fn map_through(p: usize, edits: &[Edit], skip: usize) -> usize {
+    let mut q = p as isize;
+    for (j, e) in edits.iter().enumerate() {
+        if j == skip {
+            continue;
+        }
+        let (a, b) = (e.start, e.end);
+        if p < a {
+            break;
+        }
+        if p >= b {
+            q += e.insert.len() as isize - (b - a) as isize;
+        } else {
+            q += a as isize - p as isize + e.insert.len() as isize;
+            break;
+        }
+    }
+    q.max(0) as usize
+}
+
+/// Turn edits computed against `text` into parts and their final selections.
+pub fn edits_to_parts(text: &str, edits: &[Edit]) -> (Vec<(usize, String, String)>, Vec<Sel>) {
+    let mut es: Vec<Edit> = edits.to_vec();
+    es.sort_by_key(|e| (e.start, e.end));
+    es.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.insert == b.insert);
+    let parts = es
+        .iter()
+        .map(|e| (e.start, text[e.start..e.end].to_string(), e.insert.clone()))
+        .collect();
+    let sels = es
+        .iter()
+        .enumerate()
+        .map(|(i, e)| Sel::new(map_through(e.sel.anchor, &es, i), map_through(e.sel.cursor, &es, i)))
+        .collect();
+    (parts, sels)
+}
+
+#[cfg(test)]
+mod multi_tests {
+    use super::*;
+
+    #[test]
+    fn maps_carets_through_other_edits() {
+        let t = "abcdef";
+        let e = vec![
+            Edit { start: 0, end: 0, insert: "X".into(), sel: Sel::caret(1) },
+            Edit { start: 3, end: 3, insert: "YY".into(), sel: Sel::caret(5) },
+        ];
+        let (parts, sels) = edits_to_parts(t, &e);
+        assert_eq!(parts[1], (3, "".into(), "YY".into()));
+        assert_eq!(sels, vec![Sel::caret(1), Sel::caret(6)]);
     }
 }

@@ -313,10 +313,10 @@ impl State {
             Where::Local(p) => {
                 if let Ok(bytes) = std::fs::read(&p) {
                     if let Ok(text) = decode(bytes) {
-                        let sel = self.tabs[i].doc.sel;
+                        let sel = self.tabs[i].doc.sel();
                         self.tabs[i].doc = Doc::new(Where::Local(p), text);
                         let len = self.tabs[i].doc.text.len();
-                        self.tabs[i].doc.sel = Sel::new(sel.anchor.min(len), sel.cursor.min(len));
+                        self.tabs[i].doc.set_sel(Sel::new(sel.anchor.min(len), sel.cursor.min(len)));
                         self.load_editor();
                     }
                 }

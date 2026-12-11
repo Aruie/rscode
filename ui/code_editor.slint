@@ -1,0 +1,245 @@
+import { ScrollView } from "std-widgets.slint";
+import { T } from "theme.slint";
+import { HlLine, HlSel, Caret } from "widgets.slint";
+
+// Multi-caret editor surface. All text is drawn here (one rendering path, so caret and
+// glyph metrics always agree); a hidden TextInput only captures IME and clipboard.
+export component CodeEditor inherits Rectangle {
+    in property <[HlLine]> lines;
+    in property <[HlSel]> sels;
+    in property <[Caret]> carets;
+    in property <int> line-count: 1;
+    in property <int> line-digits: 1;
+    in property <int> cursor-line: 0;
+    in property <int> max-cols: 1;
+    in property <length> font-size: 14px;
+    in property <bool> read-only;
+    in property <bool> caret-on: true;
+    in property <bool> show-caret-line: true;
+    in property <string> preedit-text;
+    in property <int> preedit-line;
+    in property <int> preedit-col;
+    in property <int> ime-line;
+    in property <int> ime-col;
+
+    out property <bool> focused: ti.has-focus;
+    out property <length> cell-w: probe.preferred-width / 20;
+    out property <length> line-h: probe.preferred-height * 1.17;
+    out property <length> visible-height: sv.visible-height;
+    out property <length> visible-width: sv.visible-width;
+
+    callback key(string, bool, bool, bool) -> bool;
+    callback input(string);
+    callback pointer(int, length, length, bool, bool, bool);
+    callback gutter(int, bool);
+    callback viewport(int, int, length, length);
+    callback preedit(string);
+
+    public function focus-editor() {
+        ti.focus();
+    }
+    public function set-scroll(x: length, y: length) {
+        sv.content-x = x;
+        sv.content-y = y;
+    }
+    public function set-input-text(t: string) {
+        ti.text = t;
+        ti.select-all();
+    }
+    public function clear-input() {
+        ti.text = "";
+    }
+    public function copy() {
+        ti.copy();
+    }
+    public function cut() {
+        ti.cut();
+    }
+    public function paste() {
+        ti.text = "";
+        ti.paste();
+    }
+
+    private property <length> gutter-w: max(5, root.line-digits) * root.cell-w + 34px;
+
+    probe := Text {
+        visible: false;
+        text: "MMMMMMMMMMMMMMMMMMMM";
+        font-family: T.mono-font;
+        font-size: root.font-size;
+    }
+
+    sv := ScrollView {
+        changed content-x => {
+            root.viewport(root.view-first, root.view-rows, self.content-x, self.content-y);
+        }
+        changed content-y => {
+            root.viewport(root.view-first, root.view-rows, self.content-x, self.content-y);
+        }
+        content-width: max(self.visible-width, root.gutter-w + root.max-cols * root.cell-w + 60px);
+        content-height: max(self.visible-height, root.line-count * root.line-h + self.visible-height - root.line-h);
+
+        // mouse selection; text and carets are drawn above it
+        TouchArea {
+            width: max(parent.width, sv.content-width);
+            height: max(parent.height, sv.content-height);
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.pointer(0, self.mouse-x, self.mouse-y, e.modifiers.shift, e.modifiers.alt, e.modifiers.control);
+                } else if e.kind == PointerEventKind.up {
+                    root.pointer(2, self.mouse-x, self.mouse-y, e.modifiers.shift, e.modifiers.alt, e.modifiers.control);
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.pointer(1, self.mouse-x, self.mouse-y, false, false, false);
+                }
+            }
+            double-clicked => {
+                root.pointer(3, self.mouse-x, self.mouse-y, false, false, false);
+            }
+        }
+
+        // current line
+        Rectangle {
+            x: -sv.content-x + root.gutter-w;
+            y: root.cursor-line * root.line-h;
+            width: sv.visible-width - root.gutter-w;
+            height: root.line-h;
+            border-width: 2px;
+            border-color: T.line-highlight;
+            visible: root.show-caret-line;
+        }
+
+        // selection backgrounds
+        for s in root.sels: Rectangle {
+            x: root.gutter-w + s.col * root.cell-w;
+            y: s.line * root.line-h;
+            width: s.width * root.cell-w;
+            height: root.line-h;
+            background: T.selection;
+        }
+
+        // text
+        for l in root.lines: HorizontalLayout {
+            x: root.gutter-w;
+            y: l.line * root.line-h;
+            height: root.line-h;
+            spacing: 0;
+            alignment: start;
+            for sp in l.spans: Text {
+                text: sp.text;
+                color: sp.color;
+                font-family: T.mono-font;
+                font-size: root.font-size;
+                line-height-factor: 1.17;
+                vertical-alignment: top;
+                wrap: no-wrap;
+            }
+        }
+
+        // carets
+        for c in root.carets: Rectangle {
+            x: root.gutter-w + c.col * root.cell-w;
+            y: c.line * root.line-h;
+            width: 2px;
+            height: root.line-h;
+            background: #aeafad;
+        }
+
+        // IME preedit at the primary caret
+        if root.preedit-text != "": Rectangle {
+            x: root.gutter-w + root.preedit-col * root.cell-w;
+            y: root.preedit-line * root.line-h;
+            width: max(root.cell-w, pt.preferred-width);
+            height: root.line-h;
+            background: T.bg-editor;
+            pt := Text {
+                text: root.preedit-text;
+                color: #cccccc;
+                font-family: T.mono-font;
+                font-size: root.font-size;
+                line-height-factor: 1.17;
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: #cccccc;
+            }
+        }
+
+        // line numbers, fixed horizontally while the text scrolls
+        Rectangle {
+            x: -sv.content-x;
+            y: -sv.content-y;
+            width: root.gutter-w;
+            height: sv.visible-height;
+            background: T.bg-editor;
+            clip: true;
+            property <int> first: max(0, floor(-sv.content-y / root.line-h));
+            property <int> rows: ceil(sv.visible-height / root.line-h) + 1;
+            for i in self.rows: Text {
+                property <int> ln: parent.first + i;
+                x: 0;
+                y: self.ln * root.line-h + sv.content-y;
+                width: root.gutter-w - 26px;
+                height: root.line-h;
+                visible: self.ln < root.line-count;
+                text: self.ln + 1;
+                font-family: T.mono-font;
+                font-size: root.font-size;
+                color: self.ln == root.cursor-line ? T.line-num-active : T.line-num;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+
+            gta := TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        root.gutter(floor((self.mouse-y - sv.content-y) / root.line-h), e.modifiers.shift);
+                    }
+                }
+            }
+        }
+
+        // invisible input sink for IME and clipboard
+        ti := TextInput {
+            x: root.gutter-w + root.ime-col * root.cell-w;
+            y: root.ime-line * root.line-h;
+            width: 1px;
+            height: root.line-h;
+            single-line: false;
+            wrap: no-wrap;
+            read-only: root.read-only;
+            color: transparent;
+            selection-background-color: transparent;
+            selection-foreground-color: transparent;
+            text-cursor-width: 0px;
+            edited => {
+                root.input(self.text);
+                self.text = "";
+            }
+            key-pressed(e) => {
+                if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) {
+                    return EventResult.accept;
+                }
+                return EventResult.reject;
+            }
+        }
+    }
+
+    out property <string> composing: ti.preedit-text;
+    changed composing => {
+        root.preedit(self.composing);
+    }
+
+    changed view-first => {
+        root.viewport(root.view-first, root.view-rows, sv.content-x, sv.content-y);
+    }
+    changed view-rows => {
+        root.viewport(root.view-first, root.view-rows, sv.content-x, sv.content-y);
+    }
+    out property <int> view-first: max(0, floor(-sv.content-y / root.line-h));
+    out property <int> view-rows: ceil(sv.visible-height / root.line-h) + 1;
+}
