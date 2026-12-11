@@ -356,6 +356,7 @@ impl State {
                         self.tabs[idx].doc.mark_saved(hash);
                         self.refresh_tabs();
                         self.refresh_title();
+                        self.after_local_save(&p);
                         true
                     }
                     Err(e) => {

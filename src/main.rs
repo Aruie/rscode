@@ -17,6 +17,7 @@ mod state;
 mod text_ops;
 mod terminal;
 mod tree;
+mod user_settings;
 
 use slint::ComponentHandle;
 use state::{with_state, State, STATE};
@@ -82,6 +83,19 @@ pub(crate) fn wire(app: &App) {
     app.on_win_close(|| {
         with_state(|s| s.request_quit());
     });
+    // files and folders dropped onto the window
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        app.window().on_winit_window_event(|_, ev| {
+            if let WindowEvent::DroppedFile(p) = ev {
+                let p = p.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    with_state(|s| s.drop_path(p));
+                });
+            }
+            EventResult::Propagate
+        });
+    }
     app.window().on_close_requested(|| {
         with_state(|s| s.request_quit());
         slint::CloseRequestResponse::KeepWindowShown

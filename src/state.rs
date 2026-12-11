@@ -366,6 +366,7 @@ impl State {
         s.reload_hosts();
         s.init_extensions();
         s.init_terminal();
+        s.apply_user_settings(false);
         s.start_stats();
         s.refresh_title();
         s.refresh_status();
@@ -1137,6 +1138,7 @@ impl State {
 mod ext;
 mod files;
 mod input;
+mod prefs;
 mod search;
 mod term;
 #[cfg(feature = "screenshot")]

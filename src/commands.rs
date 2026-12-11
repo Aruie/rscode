@@ -41,6 +41,7 @@ pub static COMMANDS: &[Cmd] = &[
     c!("terminal.new", "Terminal: Create New Terminal", "Ctrl+Shift+`"),
     c!("terminal.kill", "Terminal: Kill the Active Terminal Instance", ""),
     c!("view.panel", "View: Toggle Panel Visibility", "Ctrl+J"),
+    c!("settings.open", "Preferences: Open User Settings (JSON)", "Ctrl+,"),
     c!("quickOpen", "Go to File...", "Ctrl+P"),
     c!("palette", "Show All Commands", "Ctrl+Shift+P"),
     c!("gotoLine", "Go to Line/Column...", "Ctrl+G"),

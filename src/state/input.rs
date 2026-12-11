@@ -512,6 +512,7 @@ impl State {
             "editor.next" => self.cycle_tab(1),
             "editor.split" => self.move_to_other_group(None),
             "terminal.toggle" => self.term_toggle(),
+            "settings.open" => self.open_user_settings(),
             "terminal.new" => self.term_new(),
             "terminal.kill" => self.panel_action("kill"),
             "view.panel" => self.panel_toggle(),
@@ -821,6 +822,7 @@ impl State {
             (false, false, "w") => "editor.close",
             (true, false, "t") => "editor.reopen",
             (false, false, "b") => "view.sidebar",
+            (false, false, ",") => "settings.open",
             (true, false, "e") => "view.explorer",
             (true, false, "f") => "view.search",
             (true, false, "g") => "view.scm",
@@ -889,6 +891,15 @@ impl State {
         if v == "extensions" {
             self.refresh_ext_rows();
         }
+        // a focused input in the old view disappears with it: keep the keyboard alive
+        later(|| {
+            with_state(|s| {
+                let app = s.ui();
+                if !app.invoke_editor_focused(0) && !app.get_tree_focused() && !s.term_focused() {
+                    app.invoke_focus_root();
+                }
+            });
+        });
         if self.sidebar && self.view == v {
             self.sidebar = false;
         } else {
@@ -968,6 +979,9 @@ impl State {
             }
             if self.active.is_some() && !app.get_tree_focused() {
                 self.focus_ed();
+            } else if !app.get_tree_focused() {
+                // the menu's focus scope is gone; without this, shortcuts stop working
+                app.invoke_focus_root();
             }
         }
     }

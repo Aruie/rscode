@@ -1,6 +1,6 @@
 // VS Code "Dark Modern" (default theme) colors.
 export global T {
-    out property <color> bg-editor: #1f1f1f;
+    in-out property <color> bg-editor: #1f1f1f;
     out property <color> bg-side: #181818;
     out property <color> border: #2b2b2b;
     out property <color> fg: #cccccc;
@@ -33,4 +33,16 @@ export global T {
     out property <color> shadow: #0000005c;
     out property <string> ui-font: "Segoe UI";
     out property <string> mono-font: "Consolas";
+    // set from settings.json "workbench.colorCustomizations"
+    in-out property <color> titlebar-bg: #181818;
+    in-out property <color> titlebar-fg: #cccccc;
+    in-out property <color> activity-bg: #181818;
+    in-out property <color> activity-fg: #d7d7d7;
+    in-out property <color> activity-inactive-fg: #868686;
+    in-out property <color> activity-border: #0078d4;
+    in-out property <color> sidebar-bg: #181818;
+    in-out property <color> statusbar-bg: #181818;
+    in-out property <color> statusbar-fg: #cccccc;
+    in-out property <color> statusbar-remote-bg: #0078d4;
+    in-out property <color> statusbar-remote-fg: #ffffff;
 }

@@ -153,14 +153,14 @@ export component ActivityItem inherits Rectangle {
     Rectangle {
         x: 0;
         width: 2px;
-        background: root.active ? T.fg-bright : transparent;
+        background: root.active ? T.activity-border : transparent;
     }
 
     Icon {
         d: root.icon;
         size: 24px;
         stroke-w: 1.5px;
-        color: root.active || ta.has-hover ? T.fg-bright : T.fg-muted;
+        color: root.active || ta.has-hover ? T.activity-fg : T.activity-inactive-fg;
     }
 
     ta := TouchArea {
@@ -315,7 +315,7 @@ export component EditorTab inherits Rectangle {
 export component StatusItem inherits Rectangle {
     in property <string> text;
     in property <string> icon;
-    in property <brush> fg: T.fg;
+    in property <brush> fg: T.statusbar-fg;
     in property <brush> bg: transparent;
     in property <brush> hover-bg: T.toolbar-hover;
     callback clicked();
@@ -358,7 +358,7 @@ export component MenuTitle inherits Rectangle {
     background: root.open || ta.has-hover ? T.toolbar-hover : transparent;
     txt := Text {
         text: root.label;
-        color: T.fg;
+        color: T.titlebar-fg;
         vertical-alignment: center;
     }
 

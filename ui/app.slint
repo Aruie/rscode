@@ -1,6 +1,7 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { EditorGroup, GroupData } from "editor_group.slint";
 import { T } from "theme.slint";
+export { T }
 import { Icons, Icon, AppLogo } from "icons.slint";
 import {
     TreeRow, TabItem, QuickItem, MenuItemData, HostRow, Crumb, Toast, HlSpan, HlLine, SearchRow, ExtRow, ExtBlock, CheckBox, ExtBlockView, TermRun, TermRow,
@@ -40,6 +41,7 @@ export component App inherits Window {
 
     // explorer
     in property <string> workspace-name;
+    in-out property <bool> ws-collapsed;
     in property <[TreeRow]> tree-rows;
     callback tree-clicked(int);
     callback tree-context(int, length, length);
@@ -293,7 +295,7 @@ export component App inherits Window {
         root-fs.focus();
     }
     root-fs := FocusScope {
-        focus-on-click: false;
+        focus-on-click: true;
         capture-key-pressed(e) => {
             if root.global-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) {
                 return EventResult.accept;
@@ -307,7 +309,7 @@ export component App inherits Window {
             // ================= TITLE BAR =================
             Rectangle {
                 height: 35px;
-                background: T.bg-side;
+                background: T.titlebar-bg;
                 Rectangle {
                     y: parent.height - 1px;
                     height: 1px;
@@ -388,7 +390,7 @@ export component App inherits Window {
 
                             Text {
                                 text: root.command-center-text;
-                                color: T.fg;
+                                color: T.titlebar-fg;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
@@ -462,7 +464,7 @@ export component App inherits Window {
                 // ---------- activity bar ----------
                 Rectangle {
                     width: 48px;
-                    background: T.bg-side;
+                    background: T.activity-bg;
                     Rectangle {
                         x: parent.width - 1px;
                         width: 1px;
@@ -541,7 +543,7 @@ export component App inherits Window {
                 // ---------- side bar ----------
                 if root.sidebar-visible: Rectangle {
                     width: root.sidebar-width;
-                    background: T.bg-side;
+                    background: T.sidebar-bg;
                     side-ta := TouchArea { }
                     Rectangle {
                         x: parent.width - 1px;
@@ -605,7 +607,11 @@ export component App inherits Window {
                             // section header
                             sec := Rectangle {
                                 height: 22px;
-                                sec-ta := TouchArea { }
+                                sec-ta := TouchArea {
+                                    clicked => {
+                                        root.ws-collapsed = !root.ws-collapsed;
+                                    }
+                                }
 
                                 HorizontalLayout {
                                     padding-left: 2px;
@@ -613,7 +619,7 @@ export component App inherits Window {
                                     spacing: 2px;
                                     Icon {
                                         y: 3px;
-                                        d: Icons.chevron-down;
+                                        d: root.ws-collapsed ? Icons.chevron-right : Icons.chevron-down;
                                         size: 16px;
                                         color: T.fg;
                                     }
@@ -694,7 +700,10 @@ export component App inherits Window {
                                 }
                             }
 
-                            if root.workspace-name != "": tree-wrap := Rectangle {
+                            if root.workspace-name != "" && root.ws-collapsed: Rectangle {
+                                vertical-stretch: 1;
+                            }
+                            if root.workspace-name != "" && !root.ws-collapsed: tree-wrap := Rectangle {
                                 vertical-stretch: 1;
                                 tree-ta := TouchArea {
                                     pointer-event(e) => {
@@ -1496,7 +1505,7 @@ export component App inherits Window {
             // ================= STATUS BAR =================
             Rectangle {
                 height: 22px;
-                background: T.bg-side;
+                background: T.statusbar-bg;
                 Rectangle {
                     y: 0;
                     height: 1px;
@@ -1508,9 +1517,9 @@ export component App inherits Window {
                     StatusItem {
                         icon: Icons.remote-indicator;
                         text: root.status-remote-busy ? "Opening Remote..." : root.status-remote;
-                        fg: #ffffff;
-                        bg: T.accent;
-                        hover-bg: T.accent-hover;
+                        fg: T.statusbar-remote-fg;
+                        bg: T.statusbar-remote-bg;
+                        hover-bg: T.statusbar-remote-bg.brighter(0.1);
                         clicked => {
                             root.status-clicked("remote");
                         }
