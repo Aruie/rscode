@@ -724,7 +724,6 @@ mod tests {
     use super::*;
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{Platform, PlatformError, WindowAdapter};
-    use slint::ComponentHandle;
 
     struct TestPlatform(Rc<MinimalSoftwareWindow>);
     impl Platform for TestPlatform {

@@ -10,7 +10,10 @@ pub fn path() -> Option<PathBuf> {
 
 pub const TEMPLATE: &str = r##"// rcode user settings (VS Code format). Saved changes apply right away.
 {
+    // "ui.fontFamily": "Segoe UI",
+    // "editor.fontFamily": "Consolas",
     // "editor.fontSize": 14,
+    // "terminal.integrated.fontFamily": "Consolas",
     // "terminal.integrated.fontSize": 14,
     "workbench.colorCustomizations": {
         // "titleBar.activeBackground": "#1f3a5f",
@@ -107,7 +110,10 @@ pub fn parse_color(s: &str) -> Option<Color> {
 
 #[derive(Default, Debug)]
 pub struct UserSettings {
+    pub ui_font: Option<String>,
+    pub editor_font: Option<String>,
     pub editor_font_size: Option<f32>,
+    pub terminal_font: Option<String>,
     pub terminal_font_size: Option<f32>,
     /// (VS Code color id, color)
     pub colors: Vec<(String, Color)>,
@@ -117,6 +123,10 @@ pub fn parse(text: &str) -> Result<UserSettings, String> {
     let v: serde_json::Value = serde_json::from_str(&strip_jsonc(text)).map_err(|e| e.to_string())?;
     let mut s = UserSettings::default();
     let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| (x as f32).clamp(6.0, 40.0));
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string);
+    s.ui_font = text("ui.fontFamily");
+    s.editor_font = text("editor.fontFamily");
+    s.terminal_font = text("terminal.integrated.fontFamily");
     s.editor_font_size = num("editor.fontSize");
     s.terminal_font_size = num("terminal.integrated.fontSize");
     if let Some(obj) = v.get("workbench.colorCustomizations").and_then(|c| c.as_object()) {

@@ -20,6 +20,9 @@ impl State {
         let t = app.global::<T>();
         // reset to the defaults first, so removed keys go back to Dark Modern
         let def = |h: &str| user_settings::parse_color(h).unwrap();
+        t.set_ui_font("Segoe UI".into());
+        t.set_editor_font("Consolas".into());
+        t.set_mono_font("Consolas".into());
         t.set_titlebar_bg(def("#181818"));
         t.set_titlebar_fg(def("#cccccc"));
         t.set_activity_bg(def("#181818"));
@@ -49,6 +52,15 @@ impl State {
                 "editor.background" => t.set_bg_editor(c),
                 _ => {}
             }
+        }
+        if let Some(f) = s.ui_font {
+            t.set_ui_font(f.as_str().into());
+        }
+        if let Some(f) = s.editor_font {
+            t.set_editor_font(f.as_str().into());
+        }
+        if let Some(f) = s.terminal_font {
+            t.set_mono_font(f.as_str().into());
         }
         if let Some(f) = s.editor_font_size {
             self.font_size = f;

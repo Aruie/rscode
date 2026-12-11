@@ -65,7 +65,7 @@ export component CodeEditor inherits Rectangle {
     probe := Text {
         visible: false;
         text: "MMMMMMMMMMMMMMMMMMMM";
-        font-family: T.mono-font;
+        font-family: T.editor-font;
         font-size: root.font-size;
     }
 
@@ -130,7 +130,7 @@ export component CodeEditor inherits Rectangle {
             for sp in l.spans: Text {
                 text: sp.text;
                 color: sp.color;
-                font-family: T.mono-font;
+                font-family: T.editor-font;
                 font-size: root.font-size;
                 line-height-factor: 1.17;
                 vertical-alignment: top;
@@ -157,7 +157,7 @@ export component CodeEditor inherits Rectangle {
             pt := Text {
                 text: root.preedit-text;
                 color: #cccccc;
-                font-family: T.mono-font;
+                font-family: T.editor-font;
                 font-size: root.font-size;
                 line-height-factor: 1.17;
             }
@@ -187,7 +187,7 @@ export component CodeEditor inherits Rectangle {
                 height: root.line-h;
                 visible: self.ln < root.line-count;
                 text: self.ln + 1;
-                font-family: T.mono-font;
+                font-family: T.editor-font;
                 font-size: root.font-size;
                 color: self.ln == root.cursor-line ? T.line-num-active : T.line-num;
                 horizontal-alignment: right;

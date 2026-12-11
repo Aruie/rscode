@@ -31,8 +31,9 @@ export global T {
     out property <color> warning: #cca700;
     out property <color> info: #3794ff;
     out property <color> shadow: #0000005c;
-    out property <string> ui-font: "Segoe UI";
-    out property <string> mono-font: "Consolas";
+    in-out property <string> ui-font: "Segoe UI";
+    in-out property <string> mono-font: "Consolas";
+    in-out property <string> editor-font: "Consolas";
     // set from settings.json "workbench.colorCustomizations"
     in-out property <color> titlebar-bg: #181818;
     in-out property <color> titlebar-fg: #cccccc;

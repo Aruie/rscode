@@ -554,14 +554,14 @@ export component ExtBlockView inherits VerticalLayout {
                         for sp in l.spans: Text {
                             text: sp.text;
                             color: sp.color;
-                            font-family: T.mono-font;
+                            font-family: T.editor-font;
                             font-size: root.base - 1px;
                             wrap: no-wrap;
                         }
                         // keep empty lines one line tall
                         if l.spans.length == 0: Text {
                             text: " ";
-                            font-family: T.mono-font;
+                            font-family: T.editor-font;
                             font-size: root.base - 1px;
                         }
                     }
