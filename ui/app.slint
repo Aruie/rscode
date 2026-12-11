@@ -198,6 +198,10 @@ export component App inherits Window {
     in property <[Toast]> toasts;
     callback toast-close(int);
 
+    // drag & drop overlay (files dragged over the editor)
+    in property <bool> drop-active;
+    in property <int> drop-zone; // 0 = this/left group, 1 = right/other group
+
     // ---------- global keys ----------
     callback global-key(string, bool, bool, bool) -> bool;
 
@@ -2104,6 +2108,70 @@ export component App inherits Window {
                 pointer-event(ev) => {
                     if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
                         root.start-resize(z.d);
+                    }
+                }
+            }
+        }
+
+        // ================= DRAG & DROP OVERLAY =================
+        if root.drop-active: Rectangle {
+            x: 48px + (root.sidebar-visible ? root.sidebar-width : 0px);
+            y: 35px;
+            width: root.width - self.x;
+            height: root.height - 35px - 22px;
+            background: #00000066;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+                Rectangle {
+                    horizontal-stretch: root.split ? max(0.1, root.split-ratio) : 2;
+                    border-radius: 10px;
+                    background: root.drop-zone == 0 ? #0078d466 : #0078d422;
+                    border-width: 2px;
+                    border-color: root.drop-zone == 0 ? #3794ff : #ffffff55;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Icon {
+                            d: "M14 3 H7.5 a1.5 1.5 0 0 0 -1.5 1.5 V16.5 a1.5 1.5 0 0 0 1.5 1.5 H17.5 a1.5 1.5 0 0 0 1.5 -1.5 V8 Z M14 3 V8 H19";
+                            size: 42px;
+                            stroke-w: 1px;
+                            color: #ffffff;
+                        }
+
+                        Text {
+                            text: root.split ? "Open in Left Editor Group" : "Open in Editor Group";
+                            color: #ffffff;
+                            font-size: 15px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: root.split ? max(0.1, 1 - root.split-ratio) : 1;
+                    border-radius: 10px;
+                    background: root.drop-zone == 1 ? #0078d466 : #0078d422;
+                    border-width: 2px;
+                    border-color: root.drop-zone == 1 ? #3794ff : #ffffff55;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Icon {
+                            d: "M3.5 4.5 H20.5 V19.5 H3.5 Z M12 4.5 V19.5";
+                            size: 42px;
+                            stroke-w: 1px;
+                            color: #ffffff;
+                        }
+
+                        Text {
+                            text: root.split ? "Open in Right Editor Group" : "Open to the Side";
+                            color: #ffffff;
+                            font-size: 15px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
                     }
                 }
             }

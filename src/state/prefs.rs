@@ -82,8 +82,61 @@ impl State {
         }
     }
 
-    /// A file or folder dropped onto the window. Folders open as the workspace; files open only
-    /// when they are text (binary files are ignored).
+    pub fn drag_begin(&mut self) {
+        self.drop_zone = -1;
+        self.drop_active = false;
+        let app = self.ui();
+        app.set_drop_active(false);
+    }
+
+    /// Track a file dragged over the window; show the drop zones while it is over the editor.
+    pub fn drag_move(&mut self, x: f32, y: f32) {
+        let app = self.ui();
+        let scale = app.window().scale_factor();
+        let size = app.window().size();
+        let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
+        let x0 = 48.0
+            + if app.get_sidebar_visible() {
+                app.get_sidebar_width()
+            } else {
+                0.0
+            };
+        let (y0, y1) = (35.0, h - 22.0);
+        if x < x0 || x >= w || y < y0 || y >= y1 {
+            if self.drop_active {
+                self.drop_active = false;
+                app.set_drop_active(false);
+            }
+            self.drop_zone = -1;
+            return;
+        }
+        if !self.drop_active {
+            self.drop_active = true;
+            app.set_drop_active(true);
+        }
+        let editor_w = w - x0;
+        let zone = if self.split {
+            if x < x0 + editor_w * app.get_split_ratio() {
+                0
+            } else {
+                1
+            }
+        } else if x > x0 + editor_w * 2.0 / 3.0 {
+            1
+        } else {
+            0
+        };
+        self.drop_zone = zone;
+        app.set_drop_zone(zone);
+    }
+
+    pub fn drag_leave(&mut self) {
+        self.drop_active = false;
+        self.ui().set_drop_active(false);
+    }
+
+    /// A file or folder dropped onto the window. Text files open as a tab in the group the
+    /// pointer was over (or beside it for the right zone), like VS Code's "Drop into Editor".
     pub fn drop_path(&mut self, p: PathBuf) {
         if p.is_dir() {
             self.confirm_then(Then::OpenLocal(p));
@@ -101,6 +154,21 @@ impl State {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             self.toast(1, format!("'{name}' is not a text file and was not opened."));
             return;
+        }
+        let zone = self.drop_zone;
+        if zone == 1 {
+            if !self.split {
+                // the left group keeps the current editor, the dropped file opens beside it
+                if self.group_tabs(self.cur).is_empty() {
+                    self.open_local(&p);
+                    self.focus_ed();
+                    return;
+                }
+                self.split = true;
+            }
+            self.use_group(1);
+        } else if zone == 0 && self.split {
+            self.use_group(0);
         }
         self.open_local(&p);
         self.focus_ed();

@@ -285,6 +285,9 @@ pub struct State {
     search: search::SearchState,
     /// (file, (1-based line, start col, end col)) to select once the file is shown
     pending_reveal: Option<(Where, (usize, usize, usize))>,
+    /// file dragged over the editor: overlay is up and this is the target group (0 left/current, 1 right)
+    drop_active: bool,
+    drop_zone: i32,
     stats: crate::stats::Stats,
     stats_timer: slint::Timer,
     exts: Vec<crate::ext::Ext>,
@@ -356,6 +359,8 @@ impl State {
             hl_timer: slint::Timer::default(),
             search: Default::default(),
             pending_reveal: None,
+            drop_active: false,
+            drop_zone: 0,
             stats: crate::stats::Stats::new(),
             stats_timer: slint::Timer::default(),
             exts: Vec::new(),

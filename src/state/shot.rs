@@ -80,6 +80,8 @@ impl State {
                 self.ui().set_stats_open(true);
                 self.refresh_stats_graph();
             }
+            "drop" => self.drag_move(700.0, 400.0),
+            "dropside" => self.drag_move(1050.0, 400.0),
             "context" => {
                 self.tree_context(0, 120.0, 140.0);
             }

@@ -83,15 +83,31 @@ pub(crate) fn wire(app: &App) {
     app.on_win_close(|| {
         with_state(|s| s.request_quit());
     });
-    // files and folders dropped onto the window
+    // files and folders dragged over / dropped onto the window
     {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
-        app.window().on_winit_window_event(|_, ev| {
-            if let WindowEvent::DroppedFile(p) = ev {
-                let p = p.clone();
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                    with_state(|s| s.drop_path(p));
-                });
+        let w = app.as_weak();
+        app.window().on_winit_window_event(move |win, ev| {
+            match ev {
+                WindowEvent::HoveredFile(_) => {
+                    if let Some(a) = w.upgrade() {
+                        drag_begin(&a);
+                    }
+                }
+                WindowEvent::HoveredFileCancelled => drag_end(),
+                WindowEvent::DroppedFile(p) => {
+                    drag_end();
+                    let p = p.clone();
+                    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                        with_state(|s| s.drop_path(p));
+                    });
+                }
+                #[cfg(not(windows))]
+                WindowEvent::CursorMoved { position, .. } => {
+                    let scale = win.scale_factor();
+                    LAST_CURSOR.with(|c| c.set(Some((position.x as f32 / scale, position.y as f32 / scale))));
+                }
+                _ => {}
             }
             EventResult::Propagate
         });
@@ -331,4 +347,66 @@ fn start_resize(app: &App, dir: i32) {
     app.window().with_winit_window(|w| {
         let _ = w.drag_resize_window(d);
     });
+}
+
+// ------------------------------------------------------------------ drag & drop
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
+
+static DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Last cursor position (logical px); winit has no position on HoveredFile/DroppedFile.
+    static LAST_CURSOR: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+}
+
+fn drag_begin(app: &App) {
+    if DRAG_ACTIVE.swap(true, Ordering::SeqCst) {
+        return; // a second file from the same drag
+    }
+    with_state(|s| s.drag_begin());
+    let w = app.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(1), move || drag_tick(w));
+}
+
+fn drag_tick(w: slint::Weak<App>) {
+    if !DRAG_ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(app) = w.upgrade() else { return };
+    if let Some((x, y)) = cursor_in_window(&app) {
+        with_state(|s| s.drag_move(x, y));
+    }
+    let w2 = app.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(30), move || drag_tick(w2));
+}
+
+fn drag_end() {
+    DRAG_ACTIVE.store(false, Ordering::SeqCst);
+    with_state(|s| s.drag_leave());
+}
+
+#[cfg(windows)]
+fn cursor_in_window(app: &App) -> Option<(f32, f32)> {
+    use slint::winit_030::WinitWindowAccessor;
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: plain Win32 query with a correctly sized out-parameter.
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return None;
+    }
+    let scale = app.window().scale_factor();
+    app.window()
+        .with_winit_window(|w| {
+            let origin = w.inner_position().ok()?;
+            Some(((p.x - origin.x) as f32 / scale, (p.y - origin.y) as f32 / scale))
+        })
+        .flatten()
+}
+
+#[cfg(not(windows))]
+fn cursor_in_window(_app: &App) -> Option<(f32, f32)> {
+    LAST_CURSOR.with(|c| c.get())
 }
