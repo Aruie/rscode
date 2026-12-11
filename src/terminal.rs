@@ -12,6 +12,9 @@ use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::rc::Rc;
 use std::sync::mpsc;
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::remote::Req;
 
 pub const SCROLLBACK: usize = 5000;
 
@@ -52,13 +55,23 @@ pub enum Msg {
     Exit,
 }
 
+enum Sink {
+    Local {
+        writer: Box<dyn Write + Send>,
+        master: Box<dyn MasterPty + Send>,
+        _child: Box<dyn portable_pty::Child + Send + Sync>,
+    },
+    Remote {
+        id: u64,
+        tx: UnboundedSender<Req>,
+    },
+}
+
 pub struct Terminal {
     pub term: Term<Replies>,
     parser: Processor,
     replies: Replies,
-    writer: Box<dyn Write + Send>,
-    master: Box<dyn MasterPty + Send>,
-    _child: Box<dyn portable_pty::Child + Send + Sync>,
+    sink: Sink,
     pub rx: mpsc::Receiver<Msg>,
     pub size: Size,
     pub title: String,
@@ -75,6 +88,28 @@ pub fn default_shell() -> (String, Vec<String>) {
 }
 
 impl Terminal {
+    fn new(sink: Sink, rx: mpsc::Receiver<Msg>, size: Size, title: String) -> Terminal {
+        let replies = Replies::default();
+        let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
+        Terminal {
+            term: Term::new(config, &size, replies.clone()),
+            parser: Processor::new(),
+            replies,
+            sink,
+            rx,
+            size,
+            title,
+            exited: false,
+        }
+    }
+
+    /// A shell on the remote host, over the existing SSH connection. The returned sender is how
+    /// the UI thread feeds output into the emulator.
+    pub fn remote(id: u64, tx: UnboundedSender<Req>, size: Size, title: String) -> (Terminal, mpsc::Sender<Msg>) {
+        let (out_tx, rx) = mpsc::channel();
+        (Self::new(Sink::Remote { id, tx }, rx, size, title), out_tx)
+    }
+
     /// Start the shell. `notify` is called from the reader thread whenever output arrives.
     pub fn spawn(cwd: Option<&std::path::Path>, size: Size, notify: impl Fn() + Send + 'static) -> Result<Terminal, String> {
         let pty = portable_pty::native_pty_system();
@@ -118,11 +153,8 @@ impl Terminal {
                 notify();
             })
             .map_err(|e| e.to_string())?;
-        let replies = Replies::default();
-        let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
-        let term = Term::new(config, &size, replies.clone());
         let title = std::path::Path::new(&prog).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(prog);
-        Ok(Terminal { term, parser: Processor::new(), replies, writer, master: pair.master, _child: child, rx, size, title, exited: false })
+        Ok(Self::new(Sink::Local { writer, master: pair.master, _child: child }, rx, size, title))
     }
 
     /// Feed pending output into the emulator. Returns true if anything changed.
@@ -137,7 +169,7 @@ impl Terminal {
         }
         let replies: Vec<String> = self.replies.0.borrow_mut().drain(..).collect();
         for r in replies {
-            let _ = self.writer.write_all(r.as_bytes());
+            self.write(r.as_bytes());
         }
         if let Some(t) = self.replies.1.borrow_mut().take() {
             if !t.trim().is_empty() {
@@ -157,8 +189,15 @@ impl Terminal {
             return;
         }
         self.term.scroll_display(Scroll::Bottom);
-        let _ = self.writer.write_all(bytes);
-        let _ = self.writer.flush();
+        match &mut self.sink {
+            Sink::Local { writer, .. } => {
+                let _ = writer.write_all(bytes);
+                let _ = writer.flush();
+            }
+            Sink::Remote { id, tx } => {
+                let _ = tx.send(Req::ShellInput { id: *id, data: bytes.to_vec() });
+            }
+        }
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -179,7 +218,14 @@ impl Terminal {
         }
         self.size = size;
         self.term.resize(size);
-        let _ = self.master.resize(PtySize { rows: size.rows as u16, cols: size.cols as u16, pixel_width: 0, pixel_height: 0 });
+        match &self.sink {
+            Sink::Local { master, .. } => {
+                let _ = master.resize(PtySize { rows: size.rows as u16, cols: size.cols as u16, pixel_width: 0, pixel_height: 0 });
+            }
+            Sink::Remote { id, tx } => {
+                let _ = tx.send(Req::ShellResize { id: *id, cols: size.cols as u16, rows: size.rows as u16 });
+            }
+        }
     }
 
     pub fn scroll(&mut self, lines: i32) {
@@ -242,6 +288,14 @@ impl Terminal {
         let vis = cur.line.0 + off;
         let show = term.mode().contains(TermMode::SHOW_CURSOR) && vis >= 0 && (vis as usize) < grid.screen_lines();
         (rows, show.then_some((vis as usize, cur.column.0)))
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        if let Sink::Remote { id, tx } = &self.sink {
+            let _ = tx.send(Req::ShellClose { id: *id });
+        }
     }
 }
 
@@ -410,6 +464,28 @@ mod tests {
         assert_eq!(key_bytes("한", false, false, false, false).unwrap(), "한".as_bytes());
         assert_eq!(key_bytes(&k(Key::Delete), false, false, false, false).unwrap(), b"\x1b[3~");
         assert!(key_bytes(&k(Key::Shift), false, true, false, false).is_none());
+    }
+
+    #[test]
+    fn remote_sink_roundtrip() {
+        use tokio::sync::mpsc;
+        let (req_tx, mut req_rx) = mpsc::unbounded_channel();
+        let (mut t, out) = Terminal::remote(7, req_tx, Size { cols: 20, rows: 3 }, "ssh".into());
+        out.send(Msg::Data(b"hello".to_vec())).unwrap();
+        assert!(t.pump());
+        assert_eq!(t.screen().0[0][0].text.trim_end(), "hello");
+        t.write(b"ls\r");
+        match req_rx.try_recv().unwrap() {
+            Req::ShellInput { id, data } => {
+                assert_eq!(id, 7);
+                assert_eq!(data, b"ls\r");
+            }
+            _ => panic!("expected input"),
+        }
+        t.resize(Size { cols: 30, rows: 4 });
+        assert!(matches!(req_rx.try_recv().unwrap(), Req::ShellResize { id: 7, cols: 30, rows: 4 }));
+        drop(t);
+        assert!(matches!(req_rx.try_recv().unwrap(), Req::ShellClose { id: 7 }));
     }
 
     #[test]

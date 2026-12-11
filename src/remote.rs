@@ -23,7 +23,18 @@ pub enum Req {
     Walk { root: String },
     /// Run a shell command and stream its stdout lines (used for search).
     Exec { id: u64, command: String },
+    /// Interactive shell on a pseudo terminal (terminal panel).
+    Shell { id: u64, cols: u16, rows: u16 },
+    ShellInput { id: u64, data: Vec<u8> },
+    ShellResize { id: u64, cols: u16, rows: u16 },
+    ShellClose { id: u64 },
     Disconnect,
+}
+
+pub enum ShellMsg {
+    Input(Vec<u8>),
+    Resize(u16, u16),
+    Close,
 }
 
 pub enum Event {
@@ -40,6 +51,9 @@ pub enum Event {
     Walked { root: String, files: Vec<String>, truncated: bool },
     ExecLines { id: u64, lines: Vec<String> },
     ExecDone { id: u64, error: Option<String> },
+    ShellData { id: u64, data: Vec<u8> },
+    ShellExit { id: u64 },
+    ShellError { id: u64, error: String },
     Closed(String),
 }
 
@@ -223,6 +237,7 @@ async fn session(host: HostEntry, mut rx: mpsc::UnboundedReceiver<Req>, emit: Em
     let sftp = Arc::new(SftpSession::new(channel.into_stream()).await.map_err(|e| format!("SFTP: {e}"))?);
     let home = sftp.canonicalize(".").await.unwrap_or_else(|_| "/".into());
     emit(Event::Connected { home });
+    let mut shells: std::collections::HashMap<u64, mpsc::UnboundedSender<ShellMsg>> = std::collections::HashMap::new();
 
     while let Some(req) = rx.recv().await {
         if handle.is_closed() {
@@ -234,12 +249,37 @@ async fn session(host: HostEntry, mut rx: mpsc::UnboundedReceiver<Req>, emit: Em
         }
         // Each request runs as its own task so a long walk doesn't block file reads.
         let (sftp, emit) = (sftp.clone(), emit.clone());
-        if let Req::Exec { id, command } = req {
-            let handle = handle.clone();
-            tokio::spawn(async move { exec(&handle, id, command, &emit).await });
-            continue;
+        match req {
+            Req::Exec { id, command } => {
+                let handle = handle.clone();
+                tokio::spawn(async move { exec(&handle, id, command, &emit).await });
+            }
+            Req::Shell { id, cols, rows } => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                shells.insert(id, tx);
+                let handle = handle.clone();
+                tokio::spawn(async move { shell(&handle, id, cols, rows, rx, &emit).await });
+            }
+            Req::ShellInput { id, data } => {
+                if let Some(tx) = shells.get(&id) {
+                    let _ = tx.send(ShellMsg::Input(data));
+                }
+            }
+            Req::ShellResize { id, cols, rows } => {
+                if let Some(tx) = shells.get(&id) {
+                    let _ = tx.send(ShellMsg::Resize(cols, rows));
+                }
+            }
+            Req::ShellClose { id } => {
+                if let Some(tx) = shells.remove(&id) {
+                    let _ = tx.send(ShellMsg::Close);
+                }
+            }
+            _ => {
+                let handle = handle.clone();
+                tokio::spawn(async move { serve(req, &sftp, Some(&handle), &emit).await });
+            }
         }
-        tokio::spawn(async move { serve(req, &sftp, &emit).await });
     }
     Ok("Disconnected.".into())
 }
@@ -248,21 +288,21 @@ fn es<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-async fn serve(req: Req, sftp: &SftpSession, emit: &Emit) {
+async fn serve(req: Req, sftp: &SftpSession, handle: Option<&client::Handle<Handler>>, emit: &Emit) {
     match req {
         Req::ReadDir { path } => {
             let result = read_dir(sftp, &path).await;
             emit(Event::Dir { path, result });
         }
         Req::ReadFile { path } => {
-            let result = async {
-                let meta = sftp.metadata(path.clone()).await.map_err(es)?;
-                if meta.size.unwrap_or(0) > MAX_FILE {
-                    return Err("The file is too large to open (over 20 MB).".to_string());
-                }
-                sftp.read(path.clone()).await.map_err(es)
-            }
-            .await;
+            let result = match handle {
+                // one round trip for the whole file instead of SFTP open/stat/read/close
+                Some(h) => match cat_file(h, &path).await {
+                    Ok(b) => Ok(b),
+                    Err(_) => sftp_read(sftp, &path).await,
+                },
+                None => sftp_read(sftp, &path).await,
+            };
             emit(Event::File { path, result });
         }
         Req::WriteFile { path, data, hash } => {
@@ -311,7 +351,106 @@ async fn serve(req: Req, sftp: &SftpSession, emit: &Emit) {
             let (files, truncated) = walk(sftp, &root).await;
             emit(Event::Walked { root, files, truncated });
         }
-        Req::Disconnect | Req::Exec { .. } => {}
+        Req::Disconnect | Req::Exec { .. } | Req::Shell { .. } | Req::ShellInput { .. } | Req::ShellResize { .. } | Req::ShellClose { .. } => {}
+    }
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Read a whole file in one SSH exec round trip. Errors are returned so the caller can fall back.
+async fn cat_file(handle: &client::Handle<Handler>, path: &str) -> Result<Vec<u8>, String> {
+    let mut ch = handle.channel_open_session().await.map_err(es)?;
+    ch.exec(true, format!("cat -- {}", shell_quote(path))).await.map_err(es)?;
+    let mut out = Vec::new();
+    let mut status = 0;
+    while let Some(msg) = ch.wait().await {
+        match msg {
+            russh::ChannelMsg::Data { data } => {
+                if out.len() + data.len() > MAX_FILE as usize + 1 {
+                    return Err(LARGE.into());
+                }
+                out.extend_from_slice(&data);
+            }
+            russh::ChannelMsg::ExitStatus { exit_status } => status = exit_status,
+            russh::ChannelMsg::Eof | russh::ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    if status != 0 && out.is_empty() {
+        return Err("cat failed".into());
+    }
+    if out.len() as u64 > MAX_FILE {
+        return Err(LARGE.into());
+    }
+    Ok(out)
+}
+
+const LARGE: &str = "The file is too large to open (over 20 MB).";
+
+async fn sftp_read(sftp: &SftpSession, path: &str) -> Result<Vec<u8>, String> {
+    let meta = sftp.metadata(path.to_string()).await.map_err(es)?;
+    if meta.size.unwrap_or(0) > MAX_FILE {
+        return Err(LARGE.to_string());
+    }
+    sftp.read(path.to_string()).await.map_err(es)
+}
+
+/// A remote shell on a pseudo terminal. Data goes to the editor in chunks, input comes from ShellMsg.
+async fn shell(
+    handle: &client::Handle<Handler>,
+    id: u64,
+    cols: u16,
+    rows: u16,
+    mut rx: mpsc::UnboundedReceiver<ShellMsg>,
+    emit: &Emit,
+) {
+    let run: Result<(), String> = async {
+        let mut ch = handle.channel_open_session().await.map_err(es)?;
+        ch.request_pty(true, "xterm-256color", cols as u32, rows as u32, 0, 0, &[]).await.map_err(es)?;
+        ch.request_shell(true).await.map_err(es)?;
+        let mut writer = Box::pin(ch.make_writer());
+        let mut pending: Vec<u8> = Vec::new();
+        let mut done = false;
+        while !done {
+            tokio::select! {
+                msg = ch.wait() => match msg {
+                    Some(russh::ChannelMsg::Data { data }) => emit(Event::ShellData { id, data: data.to_vec() }),
+                    Some(russh::ChannelMsg::ExtendedData { data, .. }) => {
+                        let mut d = Vec::from(b"
+".as_slice());
+                        d.extend_from_slice(&data);
+                        emit(Event::ShellData { id, data: d });
+                    }
+                    Some(russh::ChannelMsg::ExitStatus { .. }) | Some(russh::ChannelMsg::Eof) | Some(russh::ChannelMsg::Close) | None => break,
+                    _ => {}
+                },
+                msg = rx.recv() => match msg {
+                    Some(ShellMsg::Input(d)) => pending.extend_from_slice(&d),
+                    Some(ShellMsg::Resize(c, r)) => {
+                        let _ = ch.window_change(c as u32, r as u32, 0, 0).await;
+                    }
+                    Some(ShellMsg::Close) | None => done = true,
+                },
+                _ = tokio::time::sleep(std::time::Duration::from_millis(2)), if !pending.is_empty() => {
+                    if let Err(e) = writer.write_all(&pending).await {
+                        return Err(e.to_string());
+                    }
+                    let _ = writer.flush().await;
+                    pending.clear();
+                }
+            }
+        }
+        let _ = ch.close().await;
+        Ok(())
+    }
+    .await;
+    match run {
+        Ok(()) => emit(Event::ShellExit { id }),
+        Err(e) => {
+            emit(Event::ShellError { id, error: e });
+        }
     }
 }
 

@@ -10,6 +10,9 @@ pub(crate) struct TermState {
     pub term: Option<Terminal>,
     pub visible: bool,
     pub maximized: bool,
+    /// (id, sender feeding shell output into the terminal) when it's a remote shell
+    pub remote: Option<(u64, std::sync::mpsc::Sender<terminal::Msg>)>,
+    next_id: u64,
     /// next `term-text` comes from a paste
     pasting: bool,
     pending: Option<Arc<AtomicBool>>,
@@ -36,6 +39,21 @@ impl State {
     fn term_start(&mut self) {
         let app = self.ui();
         let size = terminal::Size { cols: app.invoke_term_size_cols().max(10) as usize, rows: app.invoke_term_size_rows().max(2) as usize };
+        // in an SSH window the terminal is a shell on the remote host, like VS Code's remote terminal
+        if self.remote.connected {
+            if let Some(tx) = self.remote.tx.clone() {
+                self.terminal.next_id += 1;
+                let id = self.terminal.next_id;
+                let alias = self.remote.host.as_ref().map(|h| h.alias.clone()).unwrap_or_else(|| "ssh".into());
+                let title = format!("{alias} (ssh)");
+                let (t, out) = Terminal::remote(id, tx.clone(), size, title.clone());
+                app.set_term_title(title.into());
+                self.terminal.term = Some(t);
+                self.terminal.remote = Some((id, out));
+                let _ = tx.send(Req::Shell { id, cols: size.cols as u16, rows: size.rows as u16 });
+                return;
+            }
+        }
         let flag = Arc::new(AtomicBool::new(false));
         let f2 = flag.clone();
         let notify = move || {
@@ -68,6 +86,36 @@ impl State {
     }
 
     /// Ctrl+` : show and focus the terminal, or hide the panel if the terminal has focus.
+    /// Shell output from the SSH connection.
+    pub(super) fn term_shell_data(&mut self, id: u64, data: Vec<u8>) {
+        if self.terminal.remote.as_ref().is_some_and(|(rid, _)| *rid == id) {
+            if let Some((_, tx)) = &self.terminal.remote {
+                let _ = tx.send(terminal::Msg::Data(data));
+            }
+            self.term_output();
+        }
+    }
+
+    pub(super) fn term_shell_exit(&mut self, id: u64, error: Option<String>) {
+        if self.terminal.remote.as_ref().is_some_and(|(rid, _)| *rid == id) {
+            if let Some(e) = error {
+                self.toast(2, format!("The terminal shell failed: {e}"));
+            }
+            if let Some((_, tx)) = &self.terminal.remote {
+                let _ = tx.send(terminal::Msg::Exit);
+            }
+            self.term_output();
+        }
+    }
+
+    /// The SSH connection went away: close a terminal running on it.
+    pub(super) fn term_remote_closed(&mut self) {
+        if self.terminal.remote.is_some() {
+            self.term_kill();
+            self.show_panel(false);
+        }
+    }
+
     pub fn term_toggle(&mut self) {
         if self.term_focused() {
             self.show_panel(false);
@@ -113,6 +161,7 @@ impl State {
     pub fn term_kill(&mut self) {
         // dropping the terminal closes the pty, which ends the shell
         self.terminal.term = None;
+        self.terminal.remote = None;
         self.terminal.pending = None;
         self.terminal.rows.set_vec(Vec::new());
         self.ui().set_term_cursor_visible(false);
@@ -141,7 +190,7 @@ impl State {
         }
     }
 
-    fn term_output(&mut self) {
+    pub(super) fn term_output(&mut self) {
         if let Some(f) = &self.terminal.pending {
             f.store(false, Ordering::Release);
         }

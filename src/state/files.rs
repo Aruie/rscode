@@ -1093,6 +1093,7 @@ impl State {
                 self.remote.host = None;
                 if matches!(self.ws, Ws::Remote(_)) {
                     self.set_workspace(Ws::None);
+                    self.term_remote_closed();
                     self.toast(2, format!("Disconnected from SSH host '{alias}': {reason}"));
                 }
                 self.reload_hosts();
@@ -1114,6 +1115,9 @@ impl State {
             Event::Walked { root, files, truncated } => self.on_walked(root, files, truncated),
             Event::ExecLines { id, lines } => self.on_exec_lines(id, lines),
             Event::ExecDone { id, error } => self.on_exec_done(id, error),
+            Event::ShellData { id, data } => self.term_shell_data(id, data),
+            Event::ShellExit { id } => self.term_shell_exit(id, None),
+            Event::ShellError { id, error } => self.term_shell_exit(id, Some(error)),
         }
     }
 
