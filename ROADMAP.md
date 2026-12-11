@@ -30,3 +30,4 @@ Until the agent exists: read files over an exec channel (`cat`) in one round tri
 - tree-sitter highlighting with runtime-loaded grammars
 - Search view (Ctrl+Shift+F), title bar CPU/memory meter
 - Extension host + Extensions view, Markdown Preview extension
+- Remote shell in the terminal (SSH PTY) and one-round-trip remote file reads (exec cat, SFTP fallback)
